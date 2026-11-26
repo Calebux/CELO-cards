@@ -32,7 +32,7 @@ type RedisLike = {
     key: string,
     start: number,
     stop: number,
-    options?: { rev?: boolean; withScores?: boolean }
+    options?: { rev?: boolean; withScores?: boolean; byScore?: boolean }
   ): Promise<T[]>;
   hset(key: string, kv: Record<string, unknown>): Promise<number>;
   hsetnx(key: string, field: string, value: unknown): Promise<number>;

@@ -497,10 +497,16 @@ test('silent gameplay sessions start and resume House; another browser cannot co
   assert.equal((await start.GET(request(null, stranger, 'https://offline.invalid/api/match/vshouse/start?address=' + a, 'GET'))).status, 403);
   const resolve = load('app/api/match/vshouse/resolve/route.ts');
   assert.equal((await resolve.POST(request(body, stranger))).status, 403);
-  for (const file of ['app/api/trade/route.ts', 'app/api/username/route.ts', 'app/api/bounty/claim/route.ts']) {
-    const body = { address: a, fromAddress: a, toAddress: b, offeredCardId: load('app/lib/gameData.ts').CARDS.find(c => c.isPremium).id, username: 'testname' };
+  for (const file of ['app/api/trade/route.ts', 'app/api/bounty/claim/route.ts']) {
+    const body = { address: a, fromAddress: a, toAddress: b, offeredCardId: load('app/lib/gameData.ts').CARDS.find(c => c.isPremium).id };
     assert.equal((await load(file).POST(request(body, cookie))).status, 401, file);
   }
+  // A first username is open (a new MiniPay wallet cannot pay for the
+  // confirmation); once a name exists, changing it needs the full proof.
+  const username = load('app/api/username/route.ts');
+  assert.equal((await username.POST(request({ address: a, username: 'firstname' }, cookie))).status, 200, 'First username needs no proof');
+  assert.equal((await username.POST(request({ address: a, username: 'hijacked' }, stranger))).status, 401, 'Renaming needs proof');
+  assert.equal(await redis.get('user:addr:' + a), 'firstname');
   assert.equal(await gameSession(b, cookie), cookie, 'Account switches retain this browser binding');
   assert.equal((await start.POST(request(body, cookie))).status, 401, 'Changed accounts cannot act as the old wallet');
   assert.equal(await gameSession(a, cookie), cookie);

@@ -1,5 +1,5 @@
 import { claimUsername } from "../../lib/usernameClaim";
-import { requirePlayerSession } from "../../lib/playerAuth";
+import { playerRequestAllowed, requirePlayerSession } from "../../lib/playerAuth";
 import { NextRequest, NextResponse } from "next/server";
 import { redis } from "../../lib/redis";
 import { checkRateLimit } from "../../lib/rateLimit";
@@ -74,8 +74,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid address" }, { status: 400 });
   }
 
-  const authenticated = await requirePlayerSession(req, address);
-  if (typeof authenticated !== "string") return authenticated;
+  // A FIRST username needs no account confirmation; renaming does. On MiniPay
+  // the confirmation is a zero-value transaction with a network fee, and a
+  // brand-new wallet usually holds nothing to pay it with — so requiring it
+  // here stopped almost every new MiniPay player at the naming step (claims fell
+  // from ~10/day to ~1/day after the 2026-11-18 deploy). Leaving the first
+  // claim open only lets someone name an address that has no name yet; the
+  // real owner can rename it after confirming, and nothing of value hangs off
+  // the name.
+  const existingName = await redis.get<string>(`user:addr:${address.toLowerCase()}`);
+  if (existingName) {
+    const authenticated = await requirePlayerSession(req, address);
+    if (typeof authenticated !== "string") return authenticated;
+  } else if (!playerRequestAllowed(req)) {
+    return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+  }
 
   // Rate limit: 5 username changes per address per hour
   const allowed = await checkRateLimit(`ratelimit:username:${address.toLowerCase()}`, 5, 3600);

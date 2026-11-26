@@ -65,6 +65,7 @@ const MODE = process.env.WELCOME_SWEEP_MODE === "gdollar" ? "gdollar" : "gas";
 const SCAN_BUDGET = 1_500;          // wallets classified per run
 const PAY_BUDGET = 40;              // transfers per run — the slow part
 const TIME_BUDGET_MS = 240_000;     // stop before the platform does
+const RECENT_DAYS = 3;               // nameless wallets first seen this recently are always checked
 const CURSOR_KEY = "welcome:sweep-cursor";
 const CHECKED_KEY = "welcome:sweep-paid";  // wallets we know are settled
 
@@ -156,6 +157,26 @@ export async function GET(req: NextRequest) {
     if (cursor === "0") { wrapped = true; break; }
   }
   await redis.set(CURSOR_KEY, cursor);
+
+  // Players who connected but never claimed a username have no user:addr key,
+  // so the scan above never reaches them — and since the username step started
+  // asking for an account confirmation, that is most of each new cohort. The
+  // first-sighting series (written on connect) lists them with a date, so every
+  // run also checks everyone first seen in the last RECENT_DAYS. It is small
+  // (~25 a day), and the 24h verification window below still gates payment.
+  const recentFrom = Date.now() - RECENT_DAYS * 86_400_000;
+  const seen = new Set(candidates);
+  for (const surface of ["minipay", "web"] as const) {
+    const recent = await redis
+      .zrange<string>(`signups:surface:${surface}`, recentFrom, Number.MAX_SAFE_INTEGER, { byScore: true })
+      .catch(() => [] as string[]);
+    for (const a of recent) {
+      const addr = String(a).toLowerCase();
+      if (!/^0x[0-9a-f]{40}$/.test(addr) || agents.has(addr) || seen.has(addr)) continue;
+      seen.add(addr);
+      candidates.push(addr);
+    }
+  }
 
   // Drop wallets a previous run already settled. This is the cheap filter that
   // keeps each run mostly to wallets whose status might actually have changed.
