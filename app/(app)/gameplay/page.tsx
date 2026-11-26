@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 const STUCK_GAME_TIMEOUT_MS = 90_000;
 const MATCH_LOADING_DURATION_MS = 2200;
 
@@ -219,7 +221,7 @@ export default function Gameplay() {
     const pollOnce = async () => {
       if (cancelled) return;
       try {
-        const res = await fetch(`/api/match/${matchId}?role=${playerRole}`);
+        const res = await playerFetch(`/api/match/${matchId}?role=${playerRole}`);
         const data = await res.json() as {
           abortedBy?: string | null;
           phase?: "waiting-for-opponent" | "resolved" | "lobby" | "timed-out";
@@ -300,7 +302,7 @@ export default function Gameplay() {
     let cancelled = false;
     const recover = async () => {
       try {
-        const res = await fetch(`/api/match/${matchId}?role=${playerRole}`);
+        const res = await playerFetch(`/api/match/${matchId}?role=${playerRole}`);
         if (!res.ok) return;
         const data = await res.json() as {
           phase: "waiting-for-opponent" | "resolved" | "lobby" | "timed-out";
@@ -663,7 +665,7 @@ export default function Gameplay() {
               payload: {},
             })
           : undefined;
-        await fetch(`/api/match/${matchId}`, {
+        await playerFetch(`/api/match/${matchId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "quit", role: playerRole, matchAuth }),
@@ -778,7 +780,7 @@ export default function Gameplay() {
     setPayoutTxHash(null);
     // Pick new opponent and auto-lock cards
     startMatch();
-    autoLockOrder();
+    void autoLockOrder().catch(() => router.push("/loadout"));
     // Re-show loading screen
     setMatchLoading(true);
     setTimeout(() => setMatchLoading(false), matchLoadingDurationMs);

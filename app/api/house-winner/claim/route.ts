@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requirePlayerSession } from "../../../lib/playerAuth";
 import { createPublicClient, createWalletClient, http, parseUnits } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { celo } from "viem/chains";
@@ -91,7 +92,9 @@ export async function POST(req: NextRequest) {
 
   // Proves the caller controls the wallet being paid. Without it anyone could
   // name a winner's address and redirect their prize.
-  const signed = await verifyTreasuryActionSignature(
+  const session = body.signature ? null : await requirePlayerSession(req, address);
+  if (session !== null && typeof session !== "string") return session;
+  const signed = typeof session === "string" || await verifyTreasuryActionSignature(
     address, body.signature ?? "", buildHouseClaimAuthMessage(address),
   );
   if (!signed) {

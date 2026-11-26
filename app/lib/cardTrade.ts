@@ -1,4 +1,5 @@
 import { redis } from "./redis";
+import { randomUUID } from "node:crypto";
 
 export type TradeOffer = {
   id: string;
@@ -31,7 +32,7 @@ export async function createTradeOffer(
   offeredCardId: string,
   requestedCardId: string | null
 ): Promise<TradeOffer> {
-  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const id = randomUUID();
   const offer: TradeOffer = {
     id,
     fromAddress: fromAddress.toLowerCase(),
@@ -67,6 +68,47 @@ export async function updateTradeStatus(
   const updated = { ...offer, status, updatedAt: Date.now() };
   await redis.set(tradeKey(id), updated, { ex: TRADE_TTL });
   return updated;
+}
+
+// Check the current offer and both owners in the same transaction that moves
+// the cards. A per-offer lock cannot protect two offers for the same card.
+export const APPLY_TRADE_SCRIPT = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 'missing' end
+local offer = cjson.decode(raw)
+if offer.status ~= 'pending' then return 'closed' end
+local actor, action = ARGV[1], ARGV[2]
+if action == 'cancel' then
+  if actor ~= offer.fromAddress then return 'forbidden' end
+  offer.status = 'cancelled'
+elseif action == 'decline' or action == 'accept' then
+  if actor ~= offer.toAddress then return 'forbidden' end
+  if action == 'accept' then
+    local sender = 'owned-premium:' .. offer.fromAddress
+    local recipient = 'owned-premium:' .. offer.toAddress
+    if redis.call('SISMEMBER', sender, offer.offeredCardId) == 0 then return 'sender-missing-card' end
+    local swap = type(offer.requestedCardId) == 'string' and offer.requestedCardId ~= ''
+    if swap and redis.call('SISMEMBER', recipient, offer.requestedCardId) == 0 then return 'recipient-missing-card' end
+    if redis.call('SISMEMBER', recipient, offer.offeredCardId) == 1 then return 'already-owned' end
+    if swap and redis.call('SISMEMBER', sender, offer.requestedCardId) == 1 then return 'already-owned' end
+    redis.call('SREM', sender, offer.offeredCardId)
+    redis.call('SADD', recipient, offer.offeredCardId)
+    if swap then
+      redis.call('SREM', recipient, offer.requestedCardId)
+      redis.call('SADD', sender, offer.requestedCardId)
+    end
+    offer.status = 'accepted'
+  else
+    offer.status = 'declined'
+  end
+else return 'invalid-action' end
+offer.updatedAt = tonumber(ARGV[3])
+redis.call('SET', KEYS[1], cjson.encode(offer), 'EX', ARGV[4])
+return 'ok'
+`;
+
+export async function applyTradeAction(id: string, address: string, action: string): Promise<string> {
+  return redis.eval<string>(APPLY_TRADE_SCRIPT, [tradeKey(id)], [address.toLowerCase(), action, Date.now(), TRADE_TTL]);
 }
 
 async function resolveOffers(ids: string[]): Promise<TradeOffer[]> {

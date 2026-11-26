@@ -207,7 +207,7 @@ export default function OpsPage() {
         { label: "Active in the last 7 / 30 days", value: `${goodBuilders.activeLast7d} / ${goodBuilders.activeLast30d}` },
         { label: "Transactions", value: goodBuilders.transactions.toLocaleString() },
         { label: "G$ transfers", value: goodBuilders.gdTransfers.toLocaleString() },
-        { label: "G$ volume", value: `${goodBuilders.gdVolume.toLocaleString()} G$` },
+        { label: "G$ volume", value: `${goodBuilders.gdVolume.toLocaleString(undefined, { maximumFractionDigits: 18 })} G$` },
       ]
     : [];
 
@@ -238,6 +238,11 @@ export default function OpsPage() {
 
         {goodBuilders ? (
           <>
+            <p style={{ fontSize: 13, color: "#94a3b8", lineHeight: 1.6 }}>
+              {goodBuilders.definitionVersion === "goodbuilders-s4-events-v1"
+                ? "On-chain figures from Blockscout, calculated using the saved GoodBuilders query rules. Verification and onboarding use historical whitelist events."
+                : "Previous on-chain snapshot. Verification and onboarding have not yet been recalculated from historical whitelist events."}
+            </p>
             <table style={{ width: "100%", borderCollapse: "collapse", background: "rgba(10,15,24,0.88)", border: "1px solid rgba(0,197,142,0.25)", borderRadius: 12, overflow: "hidden" }}>
               <thead>
                 <tr>
@@ -257,6 +262,7 @@ export default function OpsPage() {
             <div style={{ marginTop: 10, fontSize: 12, color: "#64748b" }}>
               Wallets that interacted with our {goodBuilders.contracts} contracts on Celo since {goodBuilders.seasonStart} ·
               measured {new Date(goodBuilders.measuredAt).toLocaleString()}
+              {goodBuilders.snapshotBlock ? ` · Celo block ${goodBuilders.snapshotBlock.toLocaleString()}` : ""}
             </div>
           </>
         ) : (

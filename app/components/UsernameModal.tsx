@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../lib/playerFetch";
+
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAccount } from "wagmi";
 import { useGameStore } from "../lib/gameStore";
@@ -71,7 +73,7 @@ export function UsernameModal() {
     if (checkedRef.current === address) return;
     checkedRef.current = address;
 
-    void fetch(`/api/username?address=${address.toLowerCase()}&t=${Date.now()}`)
+    void playerFetch(`/api/username?address=${address.toLowerCase()}&t=${Date.now()}`)
       .then((r) => r.json())
       .then((d: { username?: string | null }) => {
         if (d.username) {
@@ -96,7 +98,7 @@ export function UsernameModal() {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/username", {
+      const res = await playerFetch("/api/username", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // Which surface the player joined on, so new signups can be split

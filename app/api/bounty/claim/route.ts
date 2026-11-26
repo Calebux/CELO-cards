@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requirePlayerSession } from "../../../lib/playerAuth";
 import { createPublicClient, createWalletClient, http, parseUnits } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { celo } from "viem/chains";
@@ -165,7 +166,9 @@ export async function POST(req: NextRequest) {
   // Proves the caller controls the wallet. Without this anyone could claim
   // another player's prize into their own wallet by passing their address.
   const message = buildBountyClaimAuthMessage(address, day);
-  const signed = await verifyTreasuryActionSignature(address, body.signature ?? "", message);
+  const session = body.signature ? null : await requirePlayerSession(req, address);
+  if (session !== null && typeof session !== "string") return session;
+  const signed = typeof session === "string" || await verifyTreasuryActionSignature(address, body.signature ?? "", message);
   if (!signed) {
     return NextResponse.json({ error: "Signature required to claim." }, { status: 401 });
   }

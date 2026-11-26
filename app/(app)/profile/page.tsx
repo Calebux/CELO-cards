@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -184,7 +186,7 @@ export default function ProfilePage() {
     setNameSaving(true);
     setNameError("");
     try {
-      const res = await fetch("/api/username", {
+      const res = await playerFetch("/api/username", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ address, username: name, minipay: isMiniPay() }),
@@ -217,7 +219,7 @@ export default function ProfilePage() {
     setStreakChecking(true);
     setStreakMsg(null);
     try {
-      const res = await fetch("/api/streak", {
+      const res = await playerFetch("/api/streak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ address }),
@@ -288,7 +290,7 @@ export default function ProfilePage() {
     setMintingCardId(cardId);
     const stats = cardPerformance[cardId] ?? null;
     try {
-      const res = await fetch("/api/nft/mint", {
+      const res = await playerFetch("/api/nft/mint", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ address, cardId, stats }),
@@ -467,6 +469,7 @@ export default function ProfilePage() {
 
             {/* G$ UBI Claim — hidden in MiniPay (USDT-only env) */}
             {!isMp && <ClaimGDollar />}
+            {!isMp && <button onClick={() => window.location.assign("/support")} style={{ width: "100%", marginTop: 12, padding: "14px 10px", background: "#102337", border: "1px solid #56a4cb70", color: "#b9e7f4", fontSize: 12, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>SUPPORT ACTION ORDER · VOTE ↗</button>}
 
             {/* Withdraw — web only. A Web3Auth wallet has no seed phrase to
                 import elsewhere, so without this a player's balance is stuck in
@@ -781,32 +784,6 @@ export default function ProfilePage() {
                 </div>
               ))}
             </div>
-
-            {/* Agents — web and mobile web only. Deploying one runs GoodDollar
-                verification, which must not operate in the Mini App, so this
-                rides the same !isMp gate the referral card uses. */}
-            {!isMp && (
-              <a
-                href="/agents"
-                style={{
-                  display: "flex", alignItems: "center", justifyContent: "space-between",
-                  gap: 10, textDecoration: "none",
-                  backgroundColor: "rgba(15,23,42,0.55)",
-                  border: "1px solid rgba(86,164,203,0.25)",
-                  borderRadius: 8, padding: "14px 16px",
-                }}
-              >
-                <span>
-                  <span style={{ display: "block", fontSize: 9, fontWeight: 700, letterSpacing: 2, color: "#56a4cb", textTransform: "uppercase", marginBottom: 4 }}>
-                    🤖 Agents
-                  </span>
-                  <span style={{ display: "block", fontSize: 11, color: "#94a3b8", lineHeight: 1.4 }}>
-                    Deploy an agent to play House Boss for you
-                  </span>
-                </span>
-                <span style={{ fontSize: 16, color: "#56a4cb" }}>›</span>
-              </a>
-            )}
 
             {/* Referral */}
             {address && showReferrals && (

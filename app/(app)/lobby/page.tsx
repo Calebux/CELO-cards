@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -79,7 +81,7 @@ export default function Lobby() {
           payload: {},
         })
       : undefined;
-    await fetch(`/api/match/${matchId}`, {
+    await playerFetch(`/api/match/${matchId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "quit", role: playerRole, matchAuth }),
@@ -117,7 +119,7 @@ export default function Lobby() {
     const pollOnce = async () => {
       if (cancelled) return;
       try {
-        const res  = await fetch(`/api/match/${matchId}?role=${playerRole}`);
+        const res  = await playerFetch(`/api/match/${matchId}?role=${playerRole}`);
         const data = await res.json() as {
           opponentCharId:   string | null;
           phase?:           string;
@@ -260,7 +262,7 @@ export default function Lobby() {
       // block. See app/lib/bossEntry.ts for the same rule on the VS House path.
 
       const postEntry = (txHash: string | null) =>
-        fetch("/api/season-pass/enter", {
+        playerFetch("/api/season-pass/enter", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ address, matchId, role: playerRole, ...(txHash ? { txHash } : {}) }),

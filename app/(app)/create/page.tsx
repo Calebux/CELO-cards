@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import dynamic from "next/dynamic";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -285,7 +287,7 @@ export default function CreateMatch() {
             payload,
           })
         : undefined;
-      await fetch(`/api/match/${matchId}`, {
+      await playerFetch(`/api/match/${matchId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "keepalive", role: "host", playerName, address, mode, matchAuth }),

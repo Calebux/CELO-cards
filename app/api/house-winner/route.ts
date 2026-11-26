@@ -51,6 +51,7 @@ type ClaimBody = {
   playerName?: string;
   playerCharacterId?: string;
   opponentCharacterId?: string;
+  isMiniPay?: boolean;
 };
 
 function buildRewardCode() {
@@ -197,7 +198,7 @@ export async function POST(req: NextRequest) {
         pointsAwarded: 0,
       });
     }
-    return NextResponse.json({ ok: true, pending: true, pointsAwarded: 0, message: PENDING_MESSAGE });
+    return NextResponse.json({ ok: true, pending: true, pointsAwarded: 0, message: existing.rewardUsd <= 0 ? POINTS_ONLY_MESSAGE : PENDING_MESSAGE });
   }
 
   // The player's OWN history, not the global feed. The feed is time-ordered and
@@ -260,7 +261,12 @@ export async function POST(req: NextRequest) {
   // limits on the connected wallet would let one person collect once per wallet.
   // Falls back to the connected wallet when the read fails, which is exactly the
   // pre-wallet-link behaviour.
-  const identity = await resolveHouseIdentity(playerAddress);
+  const miniPayClaim = /MiniPay/i.test(req.headers.get("user-agent") ?? "") || body.isMiniPay === true;
+  // MiniPay runs never use GoodDollar identity. Their cash wins, when the pool
+  // is active, stay on the existing manual-review path before USDT claiming.
+  const identity: GoodDollarIdentity = miniPayClaim
+    ? { isVerified: false, root: null, identityKey: playerAddress }
+    : await resolveHouseIdentity(playerAddress);
 
   // One House Boss prize per player per UTC day. A strong player can clear the
   // chamber repeatedly in an afternoon — it happened twice inside half an hour —
@@ -325,7 +331,7 @@ export async function POST(req: NextRequest) {
   if (cashPaused) {
     return recordPending(rewardKey, baseEntry, POINTS_ONLY_MESSAGE, { pointsAwarded });
   }
-  if (!HOUSE_AUTO_REWARDS_ENABLED) {
+  if (miniPayClaim || !HOUSE_AUTO_REWARDS_ENABLED) {
     return recordPending(rewardKey, baseEntry, PENDING_MESSAGE, { pointsAwarded });
   }
 

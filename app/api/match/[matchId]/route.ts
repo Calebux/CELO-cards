@@ -1,3 +1,6 @@
+import { requireGameplaySession, gameplayIdentity, controlsGameplay, gameplayDenied } from "../../../lib/gameplayAuth";
+import { admitGame } from "../../../lib/gameAdmission";
+import { getCardProgress } from "../../../lib/cardProgressServer";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -110,12 +113,11 @@ async function requireWagerActionAuth(params: {
   if (!ok) return NextResponse.json({ error: "Invalid match action signature" }, { status: 401 });
 
   // Replay protection (C-01): a signed action is single-use within its TTL, so a
-  // captured signature can't be re-submitted. Fails open on a Redis error
-  // (availability over a tiny replay window).
+  // captured signature cannot be re-submitted. Storage failures reject it.
   const nonceKey = `match-nonce:${params.matchId}:${params.role}:${params.action}:${params.round ?? 0}:${issuedAt}`;
   const fresh = await redis
     .set(nonceKey, "1", { nx: true, ex: Math.ceil(MATCH_ACTION_AUTH_TTL_MS / 1000) })
-    .catch(() => "OK" as const);
+    .catch(() => null);
   if (!fresh) return NextResponse.json({ error: "Replayed match action" }, { status: 409 });
 
   return null;
@@ -136,6 +138,9 @@ function commitRevealActive(mode: string | undefined): boolean {
 // commit and submit/reveal paths so a round advances identically through either.
 function advanceRoundIfNeeded(match: ServerMatch, round: number): void {
   if (round <= match.round) return;
+  if (match.resolvedSlots) match.previousRounds = [...(match.previousRounds ?? []), {
+    round: match.round, slots: match.resolvedSlots, hostWins: match.hostWins, joinerWins: match.joinerWins,
+  }].slice(-10);
   match.round = round;
   for (const slot of [match.host, match.joiner]) {
     slot.cardIds = null;
@@ -202,6 +207,7 @@ async function closePreviousHostRoom(address: string, currentMatchId: string): P
 // GET — poll match state
 export async function GET(req: NextRequest, ctx: Ctx) {
   const { matchId } = await ctx.params;
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(matchId)) return NextResponse.json({ error: "Invalid match ID" }, { status: 400 });
   const role = req.nextUrl.searchParams.get("role") as "host" | "joiner" | null;
 
   let match = await getMatch<ServerMatch>(matchId);
@@ -235,7 +241,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     phase = "waiting-for-opponent";
   }
 
-  const rawSlots = match.resolvedSlots;
+  const requestedRound = Number(req.nextUrl.searchParams.get("round"));
+  const archived = match.previousRounds?.find(item => item.round === requestedRound);
+  const rawSlots = archived?.slots ?? match.resolvedSlots;
+  if (archived) phase = "resolved";
   const slots = rawSlots
     ? role === "joiner" ? flipPerspective(rawSlots) : rawSlots
     : null;
@@ -255,7 +264,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const revealedFor = (s: typeof self) => s.orderRound === match.round && !!s.cardIds;
 
   return NextResponse.json({
-    round: match.round,
+    round: archived?.round ?? match.round,
     commitReveal: usesCommitReveal,
     selfCommitted: usesCommitReveal ? committedFor(self) : undefined,
     opponentCommitted: usesCommitReveal ? committedFor(other) : undefined,
@@ -265,11 +274,11 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     opponentCharId,
     opponentName: other.playerName,
     selfCharId: self.charId,
-    selfCardIds: match.mode === "wager" && !match.resolvedSlots ? null : self.orderRound === match.round ? self.cardIds : null,
+    selfCardIds: controlsGameplay(await gameplayIdentity(req, self.address).catch(() => null), self) && self.orderRound === match.round ? self.cardIds : null,
     phase,
     slots,
-    hostWins:        role === "host" ? match.hostWins   : match.joinerWins,
-    opponentWins:    role === "host" ? match.joinerWins : match.hostWins,
+    hostWins:        role === "host" ? (archived?.hostWins ?? match.hostWins) : (archived?.joinerWins ?? match.joinerWins),
+    opponentWins:    role === "host" ? (archived?.joinerWins ?? match.joinerWins) : (archived?.hostWins ?? match.hostWins),
     selfWagered:     role === "host" ? !!match.hostWagerTx   : !!match.joinerWagerTx,
     opponentWagered: role === "host" ? !!match.joinerWagerTx : !!match.hostWagerTx,
     selfWagerCurrency: role === "host" ? match.hostWagerCurrency : match.joinerWagerCurrency,
@@ -279,6 +288,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     hostWagerAmount: match.hostWagerAmount,
     abortedBy:       match.abortedBy ?? null,
     mode:            match.mode,
+    privateRoom: !!match.privateRoom,
+    completed: archived ? archived.hostWins >= 3 || archived.joinerWins >= 3 : !!match.completedAt,
     paymentRequired: modeNeedsEntryTx(match.mode),
     opponentReconnecting,
     graceRemainingMs,
@@ -288,17 +299,20 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 // POST — register character
 export async function POST(req: NextRequest, ctx: Ctx) {
   const { matchId } = await ctx.params;
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(matchId)) return NextResponse.json({ error: "Invalid match ID" }, { status: 400 });
   return withMatchLock(matchId, () => postImpl(req, ctx),
     () => NextResponse.json({ error: "Match is busy — please retry" }, { status: 409 }));
 }
 
 async function postImpl(req: NextRequest, ctx: Ctx) {
   const { matchId } = await ctx.params;
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(matchId)) return NextResponse.json({ error: "Invalid match ID" }, { status: 400 });
 
   let body: unknown;
   try { body = await req.json(); }
   catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
 
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   const { role, characterId, playerName, address, wagerTx, wagerAmount, wagerCurrency, matchAuth } = body as { role: unknown; characterId: unknown; playerName?: string; address?: string; wagerTx?: string; wagerAmount?: string; wagerCurrency?: WagerCurrency; matchAuth?: MatchActionAuth };
 
   if (!validRole(role)) {
@@ -308,7 +322,19 @@ async function postImpl(req: NextRequest, ctx: Ctx) {
     return NextResponse.json({ error: "Invalid characterId" }, { status: 400 });
   }
 
+  const identity = await requireGameplaySession(req, address);
+  if (identity instanceof NextResponse) return identity;
+  const authenticated = identity.address;
+  if (!address) return NextResponse.json({ error: "Address required" }, { status: 400 });
   const existingMatch = await getMatch<ServerMatch>(matchId);
+  if (!controlsGameplay(identity, existingMatch?.[role])) return gameplayDenied();
+  if (existingMatch?.completedAt || existingMatch?.abortedBy) return NextResponse.json({ error: "Match has ended" }, { status: 409 });
+  if (!existingMatch && role !== "host") return NextResponse.json({ error: "Match not found" }, { status: 404 });
+  const bound = existingMatch?.[role].address;
+  if (bound && bound.toLowerCase() !== authenticated) return NextResponse.json({ error: "This slot belongs to another wallet" }, { status: 403 });
+  const other = existingMatch?.[role === "host" ? "joiner" : "host"].address;
+  if (other?.toLowerCase() === authenticated) return NextResponse.json({ error: "Choose a different opponent" }, { status: 409 });
+  if (existingMatch?.[role].charId && existingMatch[role].charId !== characterId) return NextResponse.json({ error: "Character already selected" }, { status: 409 });
   if (existingMatch?.mode === "wager" && !WAGERS_ENABLED) {
     return NextResponse.json({ error: "Wagers are currently unavailable." }, { status: 403 });
   }
@@ -350,9 +376,14 @@ async function postImpl(req: NextRequest, ctx: Ctx) {
     return NextResponse.json({ error: "Match invite is inactive. Ask the host to resume it first." }, { status: 410 });
   }
 
+  if (!existingMatch && !(await redis.set(`match-created:${matchId}`, "1", { nx: true }))) {
+    return NextResponse.json({ error: "This match ID has already been used. Create a new match." }, { status: 409 });
+  }
   let match: ServerMatch | null = null;
   for (let attempt = 0; attempt < 5; attempt++) {
     match = attempt === 0 ? existingMatch ?? newServerMatch(matchId) : await getMatch<ServerMatch>(matchId) ?? newServerMatch(matchId);
+    if (!controlsGameplay(identity, match[role])) return gameplayDenied();
+    if (!match[role].address) match[role].gameplayBinding = identity.binding ?? undefined;
     match.lastActivity = Date.now();
     if (role === "host") {
       reopenJoinWindow(match);
@@ -387,7 +418,7 @@ async function postImpl(req: NextRequest, ctx: Ctx) {
 
   // Track open/closed state in the lobby list
   if (role === "host") {
-    if (match) {
+    if (match && !match.privateRoom) {
       await Promise.allSettled([
         addToOpenMatches(matchId),
         setOpenMatchSummary(buildOpenMatchSummary(matchId, match)),
@@ -399,7 +430,7 @@ async function postImpl(req: NextRequest, ctx: Ctx) {
       .set(notifyKey, "1", { nx: true, ex: 7200 })
       .then((v) => !!v)
       .catch(() => true);
-    if (shouldNotify && match) {
+    if (shouldNotify && match && !match.privateRoom) {
       await sendTelegramNewMatchAlert({
         matchId,
         mode: match.mode,
@@ -428,18 +459,21 @@ async function postImpl(req: NextRequest, ctx: Ctx) {
 // PATCH — wager registration OR card order submission
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   const { matchId } = await ctx.params;
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(matchId)) return NextResponse.json({ error: "Invalid match ID" }, { status: 400 });
   return withMatchLock(matchId, () => patchImpl(req, ctx),
     () => NextResponse.json({ error: "Match is busy — please retry" }, { status: 409 }));
 }
 
 async function patchImpl(req: NextRequest, ctx: Ctx) {
   const { matchId } = await ctx.params;
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(matchId)) return NextResponse.json({ error: "Invalid match ID" }, { status: 400 });
 
   let body: unknown;
   try { body = await req.json(); }
   catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
 
-  const { role, cardIds, round, action, wagerTx, wagerAmount, wagerCurrency, playerName: patchPlayerName, address: patchAddress, mode: requestedMode, attunedCardIds, matchAuth, commit, salt } = body as {
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid body" }, { status: 400 });
+  const { role, cardIds, round, action, wagerTx, wagerAmount, wagerCurrency, playerName: patchPlayerName, address: patchAddress, mode: requestedMode, attunedCardIds, matchAuth, commit, salt, privateRoom } = body as {
     role: unknown;
     cardIds: unknown;
     round: unknown;
@@ -454,10 +488,27 @@ async function patchImpl(req: NextRequest, ctx: Ctx) {
     matchAuth?: MatchActionAuth;
     commit?: string;
     salt?: string;
+    privateRoom?: boolean;
   };
 
   if (!validRole(role)) {
     return NextResponse.json({ error: "role must be 'host' or 'joiner'" }, { status: 400 });
+  }
+
+  const identity = await requireGameplaySession(req, patchAddress);
+  if (identity instanceof NextResponse) return identity;
+  const authenticated = identity.address;
+  const authMatch = await getMatch<ServerMatch>(matchId);
+  if (!controlsGameplay(identity, authMatch?.[role])) return gameplayDenied();
+  if (!authMatch && (action !== "keepalive" || role !== "host")) return NextResponse.json({ error: "Match not found" }, { status: 404 });
+  if (authMatch?.completedAt || authMatch?.abortedBy) return NextResponse.json({ error: "Match has ended" }, { status: 409 });
+  const bound = authMatch?.[role].address;
+  if (bound && bound.toLowerCase() !== authenticated) return NextResponse.json({ error: "This slot belongs to another wallet" }, { status: 403 });
+  if (!bound && action !== "keepalive") return NextResponse.json({ error: "Select a character first" }, { status: 409 });
+  if (!bound && authMatch?.[role === "host" ? "joiner" : "host"].address?.toLowerCase() === authenticated) return NextResponse.json({ error: "Choose a different opponent" }, { status: 409 });
+  if (authMatch && requestedMode && requestedMode !== authMatch.mode) return NextResponse.json({ error: "Match mode cannot change" }, { status: 409 });
+  if (authMatch?.mode === "ranked" && action !== "keepalive" && action !== "quit") {
+    if (!(await admitGame(authenticated, matchId, "ranked"))) return NextResponse.json({ error: "Free games exhausted" }, { status: 402 });
   }
 
   // ── Keepalive (host waiting on ready page) ──────────────────────────────
@@ -486,19 +537,24 @@ async function patchImpl(req: NextRequest, ctx: Ctx) {
       // Match doesn't exist yet — create it now so it appears in open matches.
       // Default a modeless keepalive to ranked (not wager) so a missing mode
       // can never silently spin up a wager match.
+      if (!(await redis.set(`match-created:${matchId}`, "1", { nx: true }))) {
+        return NextResponse.json({ error: "This match ID has already been used. Create a new match." }, { status: 409 });
+      }
       match = newServerMatch(matchId, validMode(requestedMode) ? requestedMode : "ranked");
+      match.privateRoom = privateRoom === true;
     }
     match.lastActivity = Date.now();
     // Store player name and address if either side reconnects before character selection.
     const playerSlot = role === "host" ? match.host : match.joiner;
+    if (!playerSlot.address) playerSlot.gameplayBinding = identity.binding ?? undefined;
     const sanitizedPatchName = sanitizePlayerName(patchPlayerName);
     if (sanitizedPatchName && !playerSlot.playerName) {
       playerSlot.playerName = sanitizedPatchName;
     }
     if (typeof patchAddress === "string" && patchAddress && !playerSlot.address) {
-      playerSlot.address = patchAddress;
+      playerSlot.address = authenticated;
     }
-    if (validMode(requestedMode)) match.mode = requestedMode;
+    if (!playerSlot.address) playerSlot.address = authenticated;
     if (role === "host" && !match.joiner.charId && !match.completedAt && !match.abortedBy) {
       reopenJoinWindow(match);
     }
@@ -506,11 +562,12 @@ async function patchImpl(req: NextRequest, ctx: Ctx) {
     const activeAddress = role === "host" ? match.host.address : match.joiner.address;
     if (activeAddress) {
       if (role === "host") {
-        await closePreviousHostRoom(activeAddress, matchId).catch(() => {});
+        // A silent session must not close rooms created by another browser.
+        if (identity.binding === null) await closePreviousHostRoom(activeAddress, matchId).catch(() => {});
       }
       await setActiveMatchForAddress(activeAddress, matchId).catch(() => {});
     }
-    if (role === "host") {
+    if (role === "host" && !match.privateRoom) {
       // Robust one-time alert per match id, even if the match was created before keepalive.
       const notifyKey = `notify:new-match:${matchId}`;
       const shouldNotify = await redis
@@ -528,7 +585,7 @@ async function patchImpl(req: NextRequest, ctx: Ctx) {
       }
     }
     // Keep the match visible in open matches while waiting for a joiner
-    if (validRole(role) && role === "host" && !match.joiner.charId) {
+    if (validRole(role) && role === "host" && !match.joiner.charId && !match.privateRoom) {
       await Promise.allSettled([
         addToOpenMatches(matchId),
         setOpenMatchSummary(buildOpenMatchSummary(matchId, match)),
@@ -651,6 +708,19 @@ async function patchImpl(req: NextRequest, ctx: Ctx) {
   // ── Commit an order hash (C-01/H-08 commit-reveal — wager + MATCH_AUTH_REQUIRED) ─
   // Step 1 of 2: a player locks in keccak(order‖salt) without revealing the order.
   // Reveal (below, action "reveal") is only accepted once BOTH sides have committed.
+  if (["commit", "submit", "reveal"].includes(action ?? "") && authMatch) {
+    if (!Number.isInteger(round) || typeof round !== "number" || round < authMatch.round || round > authMatch.round + 1 ||
+        (round === authMatch.round + 1 && !authMatch.resolvedSlots)) {
+      return NextResponse.json({ error: "Round has changed. Resume the saved match." }, { status: 409 });
+    }
+    if (modeNeedsEntryTx(authMatch.mode) && (!authMatch.hostWagerTx || !authMatch.joinerWagerTx)) {
+      return NextResponse.json({ error: "Both players must complete entry before locking cards" }, { status: 409 });
+    }
+    const locked = authMatch[role];
+    if (locked.orderRound === round && locked.cardIds && JSON.stringify(locked.cardIds) !== JSON.stringify(cardIds)) {
+      return NextResponse.json({ error: "Your order is already locked for this round" }, { status: 409 });
+    }
+  }
   if (action === "commit") {
     if (typeof commit !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(commit)) {
       return NextResponse.json({ error: "commit must be a 0x-prefixed 32-byte hash" }, { status: 400 });
@@ -812,7 +882,7 @@ async function patchImpl(req: NextRequest, ctx: Ctx) {
     slot.cardIds = cardIds;
     slot.usedCardIdsThisMatch = Array.from(new Set([...(slot.usedCardIdsThisMatch ?? []), ...cardIds]));
     slot.orderRound = round;
-    slot.attunedCardIds = Array.isArray(attunedCardIds) ? Array.from(new Set(attunedCardIds.filter((id): id is string => typeof id === "string"))).slice(0, 2) : [];
+    slot.attunedCardIds = (await getCardProgress(authenticated)).attunedCardIds;
     if (!match.roundSubmitStartedAt) {
       match.roundSubmitStartedAt = Date.now();
     }
@@ -1041,37 +1111,7 @@ async function patchImpl(req: NextRequest, ctx: Ctx) {
     } catch {
       // Best-effort — leaderboard failure must not break the card submission
     }
-    // Increment free game counter for players without an active season pass.
-    // Only free/casual play consumes a free game — wager and tournament matches
-    // have their own entry/stake and must not burn the free allowance (M-01).
-    const consumesFreeGame = m.mode !== "wager" && m.mode !== "tournament";
-    const incrementFreeGame = async (addr: string) => {
-      const passRaw = await redis.get(`season-pass:${addr.toLowerCase()}`).catch(() => null);
-      let hasPass = false;
-      if (passRaw) {
-        const parsed = typeof passRaw === "string"
-          ? (() => { try { return JSON.parse(passRaw) as { expiry?: number }; } catch { return null; } })()
-          : passRaw as { expiry?: number } | null;
-        if (parsed && Number.isFinite(Number(parsed.expiry)) && Number(parsed.expiry) >= Date.now()) {
-          hasPass = true;
-        }
-      }
-      if (!hasPass) {
-        const key = `free-games:${addr.toLowerCase()}`;
-        const current = Number(await redis.get(key)) || 0;
-        if (current < 2) {
-          await redis.set(key, current + 1);
-        }
-      }
-    };
-    try {
-      const freeGamePromises: Promise<void>[] = [];
-      if (consumesFreeGame && m.host.address) freeGamePromises.push(incrementFreeGame(m.host.address));
-      if (consumesFreeGame && m.joiner.address) freeGamePromises.push(incrementFreeGame(m.joiner.address));
-      await Promise.allSettled(freeGamePromises);
-    } catch {
-      // Best-effort — free game tracking failure must not break match flow
-    }
+    // Admission was reserved atomically before entry/play.
 
     if (m.host.address) {
       await clearActiveMatchForAddress(m.host.address, matchId).catch(() => {});
@@ -1094,13 +1134,22 @@ async function patchImpl(req: NextRequest, ctx: Ctx) {
 // DELETE — clean up a finished or abandoned match
 export async function DELETE(req: NextRequest, ctx: Ctx) {
   const { matchId } = await ctx.params;
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(matchId)) return NextResponse.json({ error: "Invalid match ID" }, { status: 400 });
   return withMatchLock<NextResponse>(matchId, () => deleteImpl(req, ctx),
     () => NextResponse.json({ error: "Match is busy — please retry" }, { status: 409 }));
 }
 
-async function deleteImpl(_req: NextRequest, ctx: Ctx) {
+async function deleteImpl(req: NextRequest, ctx: Ctx) {
   const { matchId } = await ctx.params;
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(matchId)) return NextResponse.json({ error: "Invalid match ID" }, { status: 400 });
   const match = await getMatch<ServerMatch>(matchId);
+  const identity = await requireGameplaySession(req);
+  if (identity instanceof NextResponse) return identity;
+  const authenticated = identity.address;
+  if (!controlsGameplay(identity, match?.host)) return gameplayDenied();
+  if (match?.host.address?.toLowerCase() !== authenticated) return NextResponse.json({ error: "Only the host can remove this match" }, { status: 403 });
+  if (match.joiner.charId && !match.completedAt && !match.abortedBy) return NextResponse.json({ error: "Quit the active match first" }, { status: 409 });
+  await redis.set(`match-created:${matchId}`, "1");
   await deleteMatch(matchId);
   await Promise.allSettled([
     removeFromOpenMatches(matchId),

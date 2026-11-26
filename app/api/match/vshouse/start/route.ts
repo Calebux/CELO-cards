@@ -1,26 +1,34 @@
+import { requireGameplaySession, controlsGameplay, gameplayDenied } from "../../../../lib/gameplayAuth";
+import { admitGame } from "../../../../lib/gameAdmission";
+import { withMatchLock } from "../../../../lib/matchLock";
 import { NextRequest, NextResponse } from "next/server";
-import { redis } from "../../../../lib/redis";
+import { redis, isRedisConfigured } from "../../../../lib/redis";
 import { CHARACTERS } from "../../../../lib/gameData";
 import { clampDifficulty, gateDifficultyByPremium } from "../../../../lib/houseDifficulty";
 import { readOwnedPremium } from "../../../../lib/premiumOwnership";
 import { checkRateLimit, sanitizePlayerName } from "../../../../lib/rateLimit";
-import { isAgentKeyRequest } from "../../../../lib/agentKey";
-import { registerAgentWallet } from "../../../../lib/agentTrack";
+import { resolveAgentStatus } from "../../../../lib/goodagent-server";
 
 export const dynamic = "force-dynamic";
 
-/**
- * Recorded in place of a deploy id for wallets we learn about through the
- * scoped key rather than the partner API — the skill sends no deploy id, and
- * the registration is still worth keeping with its provenance visible.
- */
-const AGENT_SKILL_DEPLOY_ID = "skill:actionorder-player";
+export async function GET(req: NextRequest) {
+  const address = req.nextUrl.searchParams.get("address") ?? "";
+  if (!/^0x[a-fA-F0-9]{40}$/.test(address)) return NextResponse.json({ error: "Invalid address" }, { status: 400 });
+  const identity = await requireGameplaySession(req, address);
+  if (identity instanceof NextResponse) return identity;
+  if (!isRedisConfigured) return NextResponse.json({ error: "Live matches are unavailable" }, { status: 503 });
+  const state = await redis.get<HouseMatchState>(`match:vshouse:${address.toLowerCase()}`);
+  if (state && !controlsGameplay(identity, { address, gameplayBinding: state.gameplayBinding })) return gameplayDenied();
+  return NextResponse.json({ state }, { headers: { "Cache-Control": "no-store" } });
+}
 
 /**
  * The shape resolve stores under `match:vshouse:<addr>`. Kept in step with the
  * declaration there — this route only creates it; resolve owns advancing it.
  */
 interface HouseMatchState {
+  gameplayBinding?: string;
+  completed?: boolean;
   matchId: string;
   playerRoundsWon: number;
   opponentRoundsWon: number;
@@ -37,15 +45,10 @@ interface HouseMatchState {
 /**
  * POST /api/match/vshouse/start — open a vs-house match and pin its difficulty.
  *
- * This is the first half of the contract GoodAgent's `actionorder-player` skill
- * plays against: start pins difficulty and roster, then resolve runs one round
- * per call and deliberately takes no difficulty, so a run cannot be cleared on
- * easy and collected on hard.
- *
- * Resolve still creates state on its first call when nobody called start, so
- * the human client is unaffected by this route existing.
+ * Pins the human player’s difficulty and roster before resolution.
  */
 export async function POST(req: NextRequest) {
+  if (req.headers.has("x-agent-key")) return NextResponse.json({ error: "Agent gameplay has been retired", code: "AGENTS_RETIRED" }, { status: 410 });
   let body: {
     matchId?: string;
     playerAddress?: string;
@@ -61,13 +64,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   const matchId = typeof body.matchId === "string" ? body.matchId.trim() : "";
   const playerAddress = typeof body.playerAddress === "string" ? body.playerAddress.trim() : "";
-  if (!matchId || !/^0x[a-fA-F0-9]{40}$/.test(playerAddress)) {
+  if (!matchId || matchId.length > 160 || !/^0x[a-fA-F0-9]{40}$/.test(playerAddress)) {
     return NextResponse.json({ error: "matchId and playerAddress required" }, { status: 400 });
   }
 
+  const identity = await requireGameplaySession(req, playerAddress);
+  if (identity instanceof NextResponse) return identity;
+  if (!isRedisConfigured) return NextResponse.json({ error: "Live matches are unavailable" }, { status: 503 });
   const addr = playerAddress.toLowerCase();
+  if (await resolveAgentStatus(addr)) return NextResponse.json({ error: "Agent gameplay has been retired", code: "AGENTS_RETIRED" }, { status: 410 });
   if (!(await checkRateLimit(`vshouse-start:${addr}`, 30, 60))) {
     return NextResponse.json({ error: "RATE_LIMITED" }, { status: 429 });
   }
@@ -78,57 +86,45 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unknown character" }, { status: 400 });
   }
 
-  // The agent key is the only thing allowed to declare a wallet agent-operated
-  // — a body flag would let anyone pick the board they score on. Registering
-  // here means every match this skill starts is on the agent track before its
-  // first round is scored, without the registry having to guess later.
-  const fromAgent = isAgentKeyRequest(req);
-  if (fromAgent) {
-    try {
-      await registerAgentWallet(addr, AGENT_SKILL_DEPLOY_ID, null);
-    } catch {
-      // A registry we cannot write must not let the match score as human.
-      return NextResponse.json({ error: "AGENT_REGISTRY_UNAVAILABLE" }, { status: 503 });
-    }
-  }
+  return withMatchLock<NextResponse>(`house:${addr}`, async () => {
+    const existing = await redis.get<HouseMatchState>(`match:vshouse:${addr}`);
+    if (existing && (!existing.completed || existing.matchId === matchId) && !controlsGameplay(identity, { address: addr, gameplayBinding: existing.gameplayBinding })) return gameplayDenied();
+    if (existing?.matchId === matchId) return NextResponse.json({ ok: true, ...existing });
+    // Premium ownership caps the scoring tier for every player.
+    const requested = clampDifficulty(body.difficulty ?? 0);
+    const ownedPremiumCount = (await readOwnedPremium(addr)).length;
+    // Caps what the match PAYS, never how hard the opponent fights — the upper
+    // chamber finale still escalates to the boss for everyone.
+    const difficulty = gateDifficultyByPremium(requested, ownedPremiumCount);
+    const allowed = await admitGame(addr, matchId, "house");
+    if (!allowed) return NextResponse.json({ error: "Your free matches are used up — a season pass unlocks unlimited play.", reason: "needs-pass" }, { status: 402 });
+    const state: HouseMatchState = {
+      gameplayBinding: identity.binding ?? undefined,
+      matchId,
+      playerRoundsWon: 0,
+      opponentRoundsWon: 0,
+      roundNumber: 1,
+      lastUpdated: Date.now(),
+      attunementSurgeUsed: false,
+      usedCardIds: [],
+      previousAiOrderIds: [],
+      difficulty,
+      // Keep roster stable across rounds.
+      playerCharacterId: playerChar.id,
+      opponentCharacterId: opponentChar.id,
+    };
+    await redis.set(`match:vshouse:${addr}`, state, { ex: 3600 });
 
-  // Hard and Boss are bought into, so the tier this match pins is capped by the
-  // premium cards the wallet owns. Agents are exempt — they buy nothing and
-  // score on their own board, so gating them would close the lane rather than
-  // sell a card. Resolve applies the same gate when it opens a match itself, so
-  // skipping start cannot skip this.
-  const requested = clampDifficulty(body.difficulty ?? 0);
-  const ownedPremiumCount = fromAgent ? 0 : (await readOwnedPremium(addr)).length;
-  // Caps what the match PAYS, never how hard the opponent fights — the upper
-  // chamber finale still escalates to the boss for everyone.
-  const difficulty = fromAgent ? requested : gateDifficultyByPremium(requested, ownedPremiumCount);
-  const state: HouseMatchState = {
-    matchId,
-    playerRoundsWon: 0,
-    opponentRoundsWon: 0,
-    roundNumber: 1,
-    lastUpdated: Date.now(),
-    attunementSurgeUsed: false,
-    usedCardIds: [],
-    previousAiOrderIds: [],
-    difficulty,
-    // Pinned so resolve can run without them: the skill's resolve body carries
-    // only the card order, by design.
-    playerCharacterId: playerChar.id,
-    opponentCharacterId: opponentChar.id,
-  };
-  await redis.set(`match:vshouse:${addr}`, state, { ex: 3600 });
-
-  return NextResponse.json({
-    ok: true,
-    matchId,
-    difficulty,
-    // Set when the requested tier was above what this wallet has unlocked. The
-    // match still opens — at the tier they can play — rather than failing.
-    difficultyGated: difficulty < requested ? { requested, granted: difficulty } : null,
-    playerCharacterId: playerChar.id,
-    opponentCharacterId: opponentChar.id,
-    playerName: sanitizePlayerName(body.playerName ?? "") ?? null,
-    agent: fromAgent,
-  });
+    return NextResponse.json({
+      ok: true,
+      matchId,
+      difficulty,
+      // Set when the requested tier was above what this wallet has unlocked. The
+      // match still opens — at the tier they can play — rather than failing.
+      difficultyGated: difficulty < requested ? { requested, granted: difficulty } : null,
+      playerCharacterId: playerChar.id,
+      opponentCharacterId: opponentChar.id,
+      playerName: sanitizePlayerName(body.playerName ?? "") ?? null,
+    });
+  }, () => NextResponse.json({ error: "Match is busy — please retry" }, { status: 409 }));
 }

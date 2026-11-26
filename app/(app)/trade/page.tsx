@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAccount } from "wagmi";
@@ -77,7 +79,7 @@ export default function TradePage() {
     if (!address) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/trade?address=${address.toLowerCase()}&view=${view}`);
+      const res = await playerFetch(`/api/trade?address=${address.toLowerCase()}&view=${view}`);
       const data = await res.json() as { offers: TradeOffer[]; names?: Record<string, string> };
       if (view === "inbox") setInbox(data.offers);
       else setOutbox(data.offers);
@@ -96,7 +98,7 @@ export default function TradePage() {
     if (!address) return;
     setActionMsg(null);
     try {
-      const res = await fetch("/api/trade", {
+      const res = await playerFetch("/api/trade", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tradeId, action, address }),
@@ -128,7 +130,7 @@ export default function TradePage() {
     setSending(true);
     setActionMsg(null);
     try {
-      const res = await fetch("/api/trade", {
+      const res = await playerFetch("/api/trade", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

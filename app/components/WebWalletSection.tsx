@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState } from "react";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
-import { useAccount, useBalance, useConnect, useConnectors, useReadContract } from "wagmi";
+import { useAccount, useBalance, useConfig, useConnectors, useReadContract } from "wagmi";
+import { connectWallet } from "../lib/connectWallet";
 import { celo } from "wagmi/chains";
 import { formatUnits } from "viem";
 import { formatAddress } from "../lib/minipayRuntime";
@@ -88,7 +89,7 @@ function MuteButton() {
 
 export function WebWalletSection() {
   const { address } = useAccount();
-  const { connectAsync } = useConnect();
+  const config = useConfig();
   const { playerName } = useGameStore();
   const allConnectors = useConnectors();
   const web3AuthConnector = allConnectors.find((c) => c.id === "web3auth");
@@ -116,7 +117,7 @@ export function WebWalletSection() {
           void (async () => {
             try {
               if (web3AuthConnector) {
-                await connectAsync({ connector: web3AuthConnector, chainId: celo.id });
+                await connectWallet(config, web3AuthConnector, celo.id);
                 return;
               }
             } catch (e) {

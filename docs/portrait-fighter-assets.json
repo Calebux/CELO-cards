@@ -1,0 +1,20 @@
+[
+  {
+    "fighter": "kenji",
+    "file": "public/portrait/fighters/kenji-cutout.webp",
+    "mode": "Built-in image_gen background-extraction; WebP encoding with alpha preserved",
+    "prompt": "Use case: background-extraction. Edit target: the attached existing kenji game fighter image. Remove the entire scene/background, floor, cast shadow, ambient particles and background light streaks. Output a clean cutout of ONLY the existing fighter on a genuinely transparent alpha background. Preserve the original fighter exactly: same identity, face, expression, hair, outfit, colors, original linework, pose, body proportions, hands, boots, and any held sword or headband ribbons. Do not redesign or redraw the character. Preserve all fine silhouette edges. Remove background through gaps between limbs and around accessories. No halo, no white/black/checkerboard painted backdrop, no text or added objects. Keep original 1408x768 landscape canvas and the fighter's original placement and scale; the space around the fighter must be transparent."
+  },
+  {
+    "fighter": "riven",
+    "file": "public/portrait/fighters/riven-cutout.webp",
+    "mode": "Built-in image_gen background-extraction; WebP encoding with alpha preserved",
+    "prompt": "Use case: background-extraction. Edit target: the attached existing riven game fighter image. Remove the entire scene/background, floor, cast shadow, ambient particles and background light streaks. Output a clean cutout of ONLY the existing fighter on a genuinely transparent alpha background. Preserve the original fighter exactly: same identity, face, expression, hair, outfit, colors, original linework, pose, body proportions, hands, boots, and any held sword or headband ribbons. Do not redesign or redraw the character. Preserve all fine silhouette edges. Remove background through gaps between limbs and around accessories. No halo, no white/black/checkerboard painted backdrop, no text or added objects. Keep original 1408x768 landscape canvas and the fighter's original placement and scale; the space around the fighter must be transparent."
+  },
+  {
+    "fighter": "zane",
+    "file": "public/portrait/fighters/zane-cutout.webp",
+    "mode": "Built-in image_gen background-extraction; WebP encoding with alpha preserved",
+    "prompt": "Use case: background-extraction. Edit target: the attached existing zane game fighter image. Remove the entire scene/background, floor, cast shadow, ambient particles and background light streaks. Output a clean cutout of ONLY the existing fighter on a genuinely transparent alpha background. Preserve the original fighter exactly: same identity, face, expression, hair, outfit, colors, original linework, pose, body proportions, hands, boots, and any held sword or headband ribbons. Do not redesign or redraw the character. Preserve all fine silhouette edges. Remove background through gaps between limbs and around accessories. No halo, no white/black/checkerboard painted backdrop, no text or added objects. Keep original 1408x768 landscape canvas and the fighter's original placement and scale; the space around the fighter must be transparent."
+  }
+]

@@ -1,4 +1,4 @@
-import { redis } from "./redis";
+import { redis, isRedisConfigured } from "./redis";
 
 // Strict per-match write lock (H-09). Serializes concurrent mutations to a
 // single match via Redis so read-modify-write handlers can't clobber each
@@ -20,6 +20,7 @@ export async function withMatchLock<T>(
   fn: () => Promise<T>,
   onBusy: () => T,
 ): Promise<T> {
+  if (!isRedisConfigured) return onBusy();
   const key = `lock:match:${matchId}`;
   const token = crypto.randomUUID();
 

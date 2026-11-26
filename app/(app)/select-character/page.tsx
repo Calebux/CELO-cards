@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import dynamic from "next/dynamic";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -134,7 +136,7 @@ export default function SelectCharacter() {
             payload,
           })
         : undefined;
-      await fetch(`/api/match/${matchId}`, {
+      await playerFetch(`/api/match/${matchId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -184,7 +186,7 @@ export default function SelectCharacter() {
     const tick = async () => {
       if (cancelled) return;
       try {
-        const res = await fetch(`/api/match/${matchId}?role=${playerRole}`);
+        const res = await playerFetch(`/api/match/${matchId}?role=${playerRole}`);
         const data = await res.json() as { opponentName?: string | null };
         if (data.opponentName && !opponentJoinedRef.current) {
           opponentJoinedRef.current = true;
@@ -281,7 +283,7 @@ export default function SelectCharacter() {
             payload: characterPayload,
           })
         : undefined;
-      await fetch(`/api/match/${matchId}`, {
+      await playerFetch(`/api/match/${matchId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

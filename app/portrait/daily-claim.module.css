@@ -1,0 +1,15 @@
+.reward { margin: 14px 0; padding: 15px; border: 1px solid #00c58e66; border-left: 3px solid #00c58e; background: linear-gradient(120deg, #102b2b, #0b1523 85%); border-radius: 4px; }
+.heading { display: flex; align-items: center; gap: 10px; }
+.heading > div { min-width: 0; flex: 1; }
+.coin { flex-shrink: 0; width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid #67dfb8; border-radius: 50%; color: #67dfb8; font-size: 13px; font-weight: 900; box-shadow: 0 0 18px #00c58e22; }
+.heading small { display: block; color: #8cc9bd; font-size: 8px; letter-spacing: 1.2px; }
+.heading h2 { color: #d5f4e9; font-size: 11px; line-height: 1.5; letter-spacing: .5px; margin-top: 4px; }
+.amount { color: #82eac4; font-size: 22px; text-align: right; max-width: 45%; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.amount small { font-size: 7px; margin-top: 4px; }
+.reward p { color: #aac5c3; font-size: 11px; line-height: 1.6; margin: 10px 0; }
+.reward p:last-child { margin-bottom: 0; }
+.reward p[role="alert"] { color: #f6c79c; }
+.reward button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; padding: 11px 13px; border: 1px solid #67dfb880; background: #00c58e20; color: #b4f6dd; font-size: 11px; font-weight: 800; letter-spacing: 1px; clip-path: polygon(0 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%); }
+.reward button:hover { background: #00c58e35; }
+.reward button:focus-visible, .reward a:focus-visible { outline: 2px solid #d5f4e9; outline-offset: 3px; }
+.reward a { display: block; color: #8cc9bd; font-size: 10px; line-height: 1.6; margin-top: 12px; text-decoration: underline; }

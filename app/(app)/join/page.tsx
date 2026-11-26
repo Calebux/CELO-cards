@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import dynamic from "next/dynamic";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -135,7 +137,7 @@ function JoinMatchContent() {
 
     // Verify the match exists before routing
     try {
-      const res = await fetch(`/api/match/${matchCode}?role=joiner`);
+      const res = await playerFetch(`/api/match/${matchCode}?role=joiner`);
       if (!res.ok) {
         if (res.status === 410) {
           setError("That match is inactive. Ask the host to resume it first.");

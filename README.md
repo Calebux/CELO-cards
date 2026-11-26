@@ -111,6 +111,36 @@ npm run dev
 
 Open `http://localhost:3000`.
 
+## Refresh Ops without Dune
+
+Run `npm run ops:refresh` to scan current Celo transactions and G$ transfers
+through the nine registered project addresses using Blockscout. No Dune API
+key or paid query execution is needed. Ops reads the resulting Redis snapshot
+and displays its cutoff time and block number. Reload Ops after the scan.
+
+The calculator follows `docs/dune-goodbuilders-*-asis.sql`: distinct wallets
+since June 30, 2026; historical `WhitelistedAdded` events for verified users;
+successful interactions within 24 hours of each qualifying whitelist event
+for onboarding; and all direct transactions plus deduplicated G$ transfer logs
+for transaction/volume totals. Bot wallets are included, as in those queries.
+DAU excludes project addresses and created smart contracts while retaining
+EIP-7702 delegated wallets;
+onboarding retains the broader interaction population used by its SQL.
+
+The scan fixes a block cutoff before fetching, follows pagination, and refuses
+to save on incomplete responses. It never substitutes `lastAuthenticated` for
+whitelist events. Local scan records and the report are kept under ignored
+`artifacts/goodbuilders-*.json`. To resume an interrupted scan at its original
+cutoff, run `node --env-file=.env.local ops/refresh-goodbuilders.mjs --resume --save`.
+Run without `--resume` for a new current snapshot. Run without `--save` for a
+read-only calculation that does not update Ops.
+
+These are current chain calculations, not cached Dune results. Exact agreement
+with a future Dune run still depends on its indexing, cutoff, and contract
+classification. G$ volume uses the same floating-point conversion as the SQL;
+aggregation order can affect the last decimal places. The saved onboarding
+SQL measures this project in isolation, not attribution across all projects.
+
 ---
 
 ## License

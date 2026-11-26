@@ -156,7 +156,7 @@ export default function HouseBossChallengePage() {
         </div>
 
         <div style={{ position: "absolute", top: `calc(${safeTop} + 84px)`, left: 0, right: 0, height: 252, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 4, color: "#56a4cb", textTransform: "uppercase" }}>SEASON 2 · RISE OF THE AGENTS</div>
+          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 4, color: "#56a4cb", textTransform: "uppercase" }}>SEASON 2</div>
           <div style={{ fontSize: 68, fontWeight: 900, letterSpacing: "-3px", color: "white", textTransform: "uppercase", textAlign: "center", lineHeight: 1, textShadow: "0 0 40px rgba(251,204,92,0.25)" }}>
             HOUSE BOSS CHALLENGE
           </div>

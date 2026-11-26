@@ -1,3 +1,5 @@
+import { claimUsername } from "../../lib/usernameClaim";
+import { requirePlayerSession } from "../../lib/playerAuth";
 import { NextRequest, NextResponse } from "next/server";
 import { redis } from "../../lib/redis";
 import { checkRateLimit } from "../../lib/rateLimit";
@@ -66,10 +68,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   const { address, username } = body;
   if (!address || !/^0x[0-9a-fA-F]{40}$/.test(address)) {
     return NextResponse.json({ error: "Invalid address" }, { status: 400 });
   }
+
+  const authenticated = await requirePlayerSession(req, address);
+  if (typeof authenticated !== "string") return authenticated;
 
   // Rate limit: 5 username changes per address per hour
   const allowed = await checkRateLimit(`ratelimit:username:${address.toLowerCase()}`, 5, 3600);
@@ -89,23 +95,9 @@ export async function POST(req: NextRequest) {
   }
 
   const addr = address.toLowerCase();
-  const nameKey = `user:name:${trimmed.toLowerCase()}`;
-
-  // Check uniqueness — allow re-claiming your own name
-  const existingOwner = await redis.get<string>(nameKey);
-  if (existingOwner && existingOwner !== addr) {
+  if (!(await claimUsername(addr, trimmed))) {
     return NextResponse.json({ error: "Username already taken" }, { status: 409 });
   }
-
-  // Remove old name mapping if user is renaming
-  const prevName = await redis.get<string>(`user:addr:${addr}`);
-  if (prevName && prevName.toLowerCase() !== trimmed.toLowerCase()) {
-    await redis.del(`user:name:${prevName.toLowerCase()}`);
-  }
-
-  // Persist both directions (no expiry — usernames are permanent)
-  await redis.set(`user:addr:${addr}`, trimmed);
-  await redis.set(nameKey, addr);
 
   // Stamp the first claim so "how many players joined today" is answerable.
   // NX inside, so a rename never re-dates an existing player as a new signup.

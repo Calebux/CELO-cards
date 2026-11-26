@@ -1,3 +1,4 @@
+import { playerFetch } from "./playerFetch";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { Card, Character, CARDS, CHARACTERS, buildDeck } from "./gameData";
@@ -652,7 +653,7 @@ export const useGameStore = create<GameState>()(
         if (!playerRole) {
             // VS House path — use server-side resolution
             try {
-                const res = await fetch("/api/match/vshouse/resolve", {
+                const res = await playerFetch("/api/match/vshouse/resolve", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
@@ -662,6 +663,7 @@ export const useGameStore = create<GameState>()(
                         playerCharacterId: selectedCharacter?.id,
                         opponentCharacterId: opponentCharacter?.id,
                         playerOrderCardIds: playerCards.map(c => c.id),
+                        expectedRound: get().roundNumber,
                         difficulty,
                         wagered: wagerActive,
                         playerUltimateActivated: ultimateActivated,
@@ -682,8 +684,9 @@ export const useGameStore = create<GameState>()(
                     });
                     return;
                 }
-            } catch {
-                // server resolution failed — fall through to local fallback
+                throw new Error(data.error ?? "Could not resolve this round. Please retry.");
+            } catch (error) {
+                throw error instanceof Error ? error : new Error("Could not resolve this round. Please retry.");
             }
         }
 
@@ -723,7 +726,7 @@ export const useGameStore = create<GameState>()(
 
     autoLockOrder: async () => {
         const { playerDeck, selectedCharacter, opponentCharacter, playerRoundsWon, opponentRoundsWon, winStreak, aiDifficulty, playerAddress, matchId, playerRole, playerName, wagerActive, activeAttunedCardIds, attunementSurgeUsed, upperChamberActive, upperChamberRound } = get();
-        const autoOrder = playerDeck.slice(0, 5);
+        const autoOrder = [...playerDeck].sort((a, b) => a.energyCost - b.energyCost).slice(0, 5);
         const difficulty: 0 | 1 | 2 | 3 = resolveAiDifficulty({
             chosen: aiDifficulty,
             upperChamberActive,
@@ -733,7 +736,7 @@ export const useGameStore = create<GameState>()(
         if (!playerRole) {
             // VS House path — use server-side resolution
             try {
-                const res = await fetch("/api/match/vshouse/resolve", {
+                const res = await playerFetch("/api/match/vshouse/resolve", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
@@ -743,6 +746,7 @@ export const useGameStore = create<GameState>()(
                         playerCharacterId: selectedCharacter?.id,
                         opponentCharacterId: opponentCharacter?.id,
                         playerOrderCardIds: autoOrder.map(c => c.id),
+                        expectedRound: get().roundNumber,
                         difficulty,
                         wagered: wagerActive,
                         attunedCardIds: activeAttunedCardIds,
@@ -761,8 +765,9 @@ export const useGameStore = create<GameState>()(
                     });
                     return;
                 }
-            } catch {
-                // server resolution failed — fall through to local fallback
+                throw new Error(data.error ?? "Could not resolve this round. Please retry.");
+            } catch (error) {
+                throw error instanceof Error ? error : new Error("Could not resolve this round. Please retry.");
             }
         }
 

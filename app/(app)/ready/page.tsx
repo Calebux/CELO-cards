@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import dynamic from "next/dynamic";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -97,7 +99,7 @@ function ReadyYourDeck() {
             payload,
           })
         : undefined;
-      await fetch(`/api/match/${storeMatchId}`, {
+      await playerFetch(`/api/match/${storeMatchId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "keepalive", role: "host", playerName, address: playerAddress, mode, matchAuth }),
@@ -140,7 +142,7 @@ function ReadyYourDeck() {
     const tick = async () => {
       if (cancelled) return;
       try {
-        const res = await fetch(`/api/match/${storeMatchId}?role=host`);
+        const res = await playerFetch(`/api/match/${storeMatchId}?role=host`);
         const data = await res.json() as { opponentCharId?: string | null };
         if (data.opponentCharId) {
           cancelled = true;
@@ -200,7 +202,7 @@ function ReadyYourDeck() {
               payload: {},
             })
           : undefined;
-        await fetch(`/api/match/${storeMatchId}`, {
+        await playerFetch(`/api/match/${storeMatchId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "quit", role: playerRole, matchAuth }),

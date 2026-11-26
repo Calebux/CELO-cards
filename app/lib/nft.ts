@@ -34,6 +34,11 @@ export async function recordMint(address: string, cardId: string, txHash: string
     mintedAt: Date.now(),
     tokenId,
   };
-  await redis.set(`nft:${address.toLowerCase()}:${cardId}`, record, { ex: 60 * 60 * 24 * 365 * 5 });
+  const saved = await redis.set(`nft:${address.toLowerCase()}:${cardId}`, record, { nx: true, ex: 60 * 60 * 24 * 365 * 5 });
+  if (!saved) {
+    const existing = await getMintRecord(address, cardId);
+    if (!existing) throw new Error("Could not save forged card");
+    return existing;
+  }
   return record;
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import dynamic from "next/dynamic";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -174,7 +176,7 @@ export default function Leaderboard() {
         // Overlay Redis usernames on top of file-based names
         const addrs = list.map((p) => p.address).join(",");
         if (addrs) {
-          void fetch(`/api/username?addresses=${addrs}`)
+          void playerFetch(`/api/username?addresses=${addrs}`)
             .then((r) => r.json())
             .then((u: { map: Record<string, string> }) => setUsernames(u.map ?? {}))
             .catch(() => {});

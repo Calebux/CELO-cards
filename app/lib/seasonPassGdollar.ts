@@ -86,8 +86,10 @@ export async function purchaseWithGdollar(opts: {
   fallbackPriceWei: bigint;
   treasury: `0x${string}`;
   onPrice?: (planId: GdollarPlanId, price: bigint) => void;
+  signal?: AbortSignal;
 }): Promise<`0x${string}`> {
   const { client, writeContractAsync, account, chainId, planId } = opts;
+  opts.signal?.throwIfAborted();
 
   if (!GDOLLAR_SEASON_PASS_ACTIVE) {
     return writeContractAsync({
@@ -106,6 +108,7 @@ export async function purchaseWithGdollar(opts: {
     functionName: PRICE_GETTER[planId],
   })) as bigint;
   opts.onPrice?.(planId, livePrice);
+  opts.signal?.throwIfAborted();
 
   await writeContractAsync({
     address: GDOLLAR_CONTRACT,
@@ -116,6 +119,7 @@ export async function purchaseWithGdollar(opts: {
     chainId,
   });
 
+  opts.signal?.throwIfAborted();
   return writeContractAsync({
     address: GDOLLAR_SEASON_PASS_CONTRACT,
     abi: GDOLLAR_SEASON_PASS_ABI,

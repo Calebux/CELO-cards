@@ -637,9 +637,17 @@ export function generateAIOrder(
         const shuffled = shuffleCards(pool);
         const picks: Card[] = [];
         let usedEnergy = 0;
-        for (const card of shuffled) {
+        for (const [index, card] of shuffled.entries()) {
             if (picks.length >= 5) break;
-            if (usedEnergy + card.energyCost > energyPool) continue;
+            // Reserve enough energy to complete the hand. Greedily spending
+            // the whole budget could leave Easy with only four cards, then
+            // resolveRound crashed when it reached the fifth clash.
+            const slotsLeft = 4 - picks.length;
+            const cheapestRemaining = shuffled.slice(index + 1)
+                .sort((a, b) => a.energyCost - b.energyCost).slice(0, slotsLeft);
+            if (cheapestRemaining.length < slotsLeft) continue;
+            const reserved = cheapestRemaining.reduce((sum, next) => sum + next.energyCost, 0);
+            if (usedEnergy + card.energyCost + reserved > energyPool) continue;
             picks.push(card);
             usedEnergy += card.energyCost;
         }

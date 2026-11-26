@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../lib/playerFetch";
+
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
   useWriteContract,
@@ -163,7 +165,7 @@ export function WagerModal({ onConfirmed, onSkip, lockedAmountRaw, lockedCurrenc
       action: "wager",
       payload,
     });
-    const res = await fetch(`/api/match/${matchId}`, {
+    const res = await playerFetch(`/api/match/${matchId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

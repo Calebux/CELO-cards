@@ -261,6 +261,7 @@ export default function ActionOrderLandingPage() {
         .ko-btn-tournament  { left: 40px; top: 372px; }
         .ko-btn-leaderboard { left: 40px; top: 428px; }
         .ko-btn-profile     { left: 40px; top: 484px; }
+        .ko-btn-support { left: 40px; top: 540px; color: #b9e7f4; }
         .ko-btn-join .ko-btn-label,
         .ko-btn-tournament .ko-btn-label,
         .ko-btn-leaderboard .ko-btn-label,
@@ -432,7 +433,7 @@ export default function ActionOrderLandingPage() {
               {/* Center: live season badge — absolutely centered */}
               <div style={{ position:"absolute", left:"50%", transform:"translateX(-50%)", display:"flex", alignItems:"center", gap:isMp ? 10 : 8, padding:isMp ? "8px 22px" : "6px 18px", border:"1px solid rgba(86,164,203,0.28)", borderRadius:4, background:"rgba(86,164,203,0.07)" }}>
                 <div style={{ width:isMp ? 7 : 6, height:isMp ? 7 : 6, borderRadius:"50%", background:"#4ade80", boxShadow:"0 0 6px #4ade80", animation:"ko-dot-pulse 2s ease-in-out infinite" }} />
-                <span style={{ fontSize:isMp ? 11 : 10, fontWeight:700, letterSpacing:isMp ? 2.2 : 2, color:"#b9e7f4", textTransform:"uppercase" }}>SEASON 2 · RISE OF THE AGENTS · LIVE</span>
+                <span style={{ fontSize:isMp ? 11 : 10, fontWeight:700, letterSpacing:isMp ? 2.2 : 2, color:"#b9e7f4", textTransform:"uppercase" }}>SEASON 2 · LIVE</span>
               </div>
 
               {/* Right: wallet */}
@@ -566,16 +567,7 @@ export default function ActionOrderLandingPage() {
               <span className="ko-btn-label">PROFILE</span>
             </Link>
 
-            {/* Web only. Deploying an agent runs GoodDollar verification, and
-                GoodDollar must not appear or operate in the MiniPay Mini App
-                — the same rule that emptied the banner above. */}
-            {!isMp && (
-              <Link className="ko-nav-btn ko-btn-agents" href="/agents">
-                <svg className="ko-btn-icon" viewBox="0 0 24 24"><path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" /></svg>
-                <span className="ko-btn-label">MY AGENTS</span>
-              </Link>
-            )}
-
+            {!isMp && !isMobile && <a className="ko-nav-btn ko-btn-support" href="/support"><svg className="ko-btn-icon" viewBox="0 0 24 24"><path d="M9 4l4-2 5 8-4 3zM5 11H3v10h18V11h-3M8 16h8" /></svg><span className="ko-btn-label">SUPPORT / VOTE</span></a>}
             <LandingProgressBadge isCompact={isCompact} />
 
             {/* ── Centre: CTA ───────────────────────────────────────── */}
@@ -627,7 +619,7 @@ export default function ActionOrderLandingPage() {
               <MiniPayImage className="ko-card-img" src="/new-assets/fighters-energy-sm.webp" alt="Season 1" minipayWidth={420} minipayQuality={75} />
               <div className="ko-card-title">
                 <p style={{ color:"#56a4cb", fontSize:isMp ? 11 : 10, letterSpacing:1.5, textTransform:"uppercase", marginBottom:3 }}>LATEST</p>
-                <p>SEASON 2: RISE OF THE AGENTS</p>
+                <p>SEASON 2</p>
                 <p style={{ color:"#4ade80", fontSize:isMp ? 12 : 11 }}>NOW LIVE!</p>
               </div>
             </div>

@@ -26,7 +26,7 @@ import { isUserRejectedTx } from "../lib/txErrors";
  * fails as a duplicate — a dead end they cannot get out of on their own.
  * A non-zero root means verified; the zero address means no identity.
  */
-export function useIsVerified(): boolean | undefined {
+export function useIsVerified(enabled = true): boolean | undefined {
   const { address } = useAccount();
   const { data } = useReadContract({
     address: IDENTITY_CONTRACT,
@@ -34,7 +34,7 @@ export function useIsVerified(): boolean | undefined {
     functionName: "getWhitelistedRoot",
     args: address ? [address] : undefined,
     chainId: celo.id,
-    query: { enabled: !!address },
+    query: { enabled: !!address && enabled },
   });
   if (data === undefined) return undefined;
   return !!data && data !== "0x0000000000000000000000000000000000000000";

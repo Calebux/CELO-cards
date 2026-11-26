@@ -1,11 +1,15 @@
 import { redis } from "./redis";
 
-// Written by `scripts/goodbuilders-today.mjs --save`, which recomputes
-// GoodDollar's GoodBuilders Dune queries from Blockscout. The run takes over a
-// minute, too long for a request, so ops reads the last saved snapshot.
+// Written by `npm run ops:refresh`, using current Blockscout records and the
+// saved Dune query definitions, including historical WhitelistedAdded events.
+// The scan is too long for a request, so Ops reads its last complete snapshot.
 export const GOODBUILDERS_METRICS_KEY = "ops:goodbuilders:metrics";
 
 export type GoodBuildersMetrics = {
+  source?: "blockscout";
+  definitionVersion?: "goodbuilders-s4-events-v1";
+  snapshotBlock?: number;
+  calculatedAt?: string;
   measuredAt: string;
   seasonStart: string;
   contracts: number;

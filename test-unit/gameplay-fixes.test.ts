@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolveRound, type RoundOptions } from "../app/lib/combatEngine";
 import { CHARACTERS, type Card } from "../app/lib/gameData";
-import { withMatchLock } from "../app/lib/matchLock";
 import {
   slotBindingViolation,
   MATCH_ACTION_TYPED_DOMAIN,
@@ -73,7 +72,6 @@ function withRandom<T>(v: number, fn: () => T): T {
   Math.random = () => v;
   try { return fn(); } finally { Math.random = origRandom; }
 }
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ── M-05: Kaira's guaranteed crit must cap at 2×, not stack to 4× ─────────────
 test("M-05: guaranteed_crit does not stack with a random crit (caps at 2x)", () => {
@@ -121,51 +119,8 @@ test("M-05: priority_surge wins the clash on priority, adds no bonus knock", () 
   assert.equal(r.slots[0].playerKnock, 3);
 });
 
-// ── H-09: per-match lock enforces mutual exclusion — critical sections of
-// concurrent writers to the SAME match never overlap ─────────────────────────
-test("H-09: concurrent writers to one match never run at the same time", async () => {
-  const matchId = `test-lock-${Date.now()}`;
-  let active = 0;
-  let maxActive = 0;
-  const work = async () => {
-    active++;
-    maxActive = Math.max(maxActive, active);
-    await sleep(400);
-    active--;
-    return "OK";
-  };
-  const onBusy = () => "BUSY";
-
-  await Promise.all([
-    withMatchLock(matchId, work, onBusy),
-    withMatchLock(matchId, work, onBusy),
-    withMatchLock(matchId, work, onBusy),
-  ]);
-
-  // If the lock held, only one critical section ever ran at once.
-  assert.equal(maxActive, 1);
-});
-
-// Sanity: two DIFFERENT matches are independent and may run concurrently.
-test("H-09: different matches are not blocked by each other", async () => {
-  let active = 0;
-  let maxActive = 0;
-  const work = async () => {
-    active++;
-    maxActive = Math.max(maxActive, active);
-    await sleep(400);
-    active--;
-    return "OK";
-  };
-  const onBusy = () => "BUSY";
-
-  await Promise.all([
-    withMatchLock(`test-lock-a-${Date.now()}`, work, onBusy),
-    withMatchLock(`test-lock-b-${Date.now()}`, work, onBusy),
-  ]);
-
-  assert.equal(maxActive, 2); // independent locks → real concurrency
-});
+// Redis lock integration tests live in test-security/security.test.cjs,
+// which starts an isolated database instead of loading production credentials.
 
 // ── C-01: immutable role binding — a slot's wallet can't be reassigned ────────
 test("C-01: wager slot bound to one wallet rejects a different wallet", () => {

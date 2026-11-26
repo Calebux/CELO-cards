@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../../lib/playerFetch";
+
 import { useRef } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { CHARACTERS } from "../../../lib/gameData";
@@ -235,7 +237,7 @@ export default function CharacterDetailPage() {
                           payload,
                         })
                       : undefined;
-                    await fetch(`/api/match/${matchId}`, {
+                    await playerFetch(`/api/match/${matchId}`, {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({ role: playerRole, characterId: char.id, playerName, address: playerAddress, matchAuth }),
