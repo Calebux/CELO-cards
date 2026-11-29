@@ -268,7 +268,46 @@ export default function OpsPage() {
         ) : (
           <div style={{ fontSize: 14, color: "#94a3b8" }}>No measurement saved yet.</div>
         )}
+
+        {goodBuilders?.season && <SeasonTable season={goodBuilders.season} agents={goodBuilders.agentWallets} />}
+
       </div>
+    </div>
+  );
+}
+
+const TH: CSSProperties = { padding: "12px 18px", fontSize: 11, letterSpacing: 1.5, textTransform: "uppercase", color: "#64748b", borderBottom: "1px solid rgba(255,255,255,0.08)" };
+const TD: CSSProperties = { padding: "14px 18px", fontSize: 15, borderBottom: "1px solid rgba(255,255,255,0.06)" };
+
+/** This season, from the same snapshot, with our own agent wallets removed. */
+function SeasonTable({ season, agents }: { season: import("../../lib/goodbuildersMetrics").GoodBuildersSeason; agents?: number }) {
+  const from = new Date(season.from).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const rows = [
+    { label: "Real wallets, all time", value: `${season.realWallets.toLocaleString()} · ${season.realVerified.toLocaleString()} verified` },
+    { label: `Active since ${from}`, value: `${season.activeWallets} · ${season.activeVerified} verified` },
+    { label: "New wallets this season", value: `${season.newWallets} · ${season.newVerified} verified` },
+    { label: "Verified for the first time this season", value: season.newlyVerified.toLocaleString() },
+    { label: "Onboarded this season", value: season.onboarded.toLocaleString() },
+    { label: "Transactions this season", value: season.transactions.toLocaleString() },
+    { label: "G$ transfers this season", value: `${season.gdTransfers} · ${Math.round(season.gdVolume).toLocaleString()} G$` },
+  ];
+  return (
+    <div style={{ marginTop: 32 }}>
+      <h2 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 900 }}>This season</h2>
+      <p style={{ fontSize: 13, color: "#94a3b8", lineHeight: 1.6, margin: "0 0 12px" }}>
+        Since {from}, same on-chain rules as above{agents ? `, with our ${agents} agent wallets removed` : ""}.
+      </p>
+      <table style={{ width: "100%", borderCollapse: "collapse", background: "rgba(10,15,24,0.88)", border: "1px solid rgba(86,164,203,0.25)", borderRadius: 12, overflow: "hidden" }}>
+        <thead><tr><th style={{ ...TH, textAlign: "left" }}>Card</th><th style={{ ...TH, textAlign: "right" }}>Value</th></tr></thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.label}>
+              <td style={TD}>{row.label}</td>
+              <td style={{ ...TD, fontSize: 18, fontWeight: 900, textAlign: "right" }}>{row.value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

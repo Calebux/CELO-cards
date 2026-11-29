@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculateGoodBuilders, whitelistEventsFromPage, isCreatedContract, PROJECT, START, IDENTITY, WHITELIST_ADDED } from "../app/lib/goodbuildersCalculation.mjs";
+import { calculateGoodBuilders, calculateWindow, whitelistEventsFromPage, isCreatedContract, PROJECT, START, IDENTITY, WHITELIST_ADDED } from "../app/lib/goodbuildersCalculation.mjs";
 
 const DAY = 86400000;
 const A = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -138,4 +138,26 @@ test("7/30-day activity counts unique wallets across UTC dates, not sums of DAU"
   assert.equal(report.metrics.activeLast7d, 1);
   assert.equal(report.metrics.activeLast30d, 2);
   assert.equal(report.metrics.wallets, 3);
+});
+
+test("season window counts new, returning and onboarded wallets, without agents", () => {
+  const from = START + 20 * DAY;
+  const input: Input = {
+    block: 1000, measuredAt: new Date(START + 40 * DAY).toISOString(), contracts: [], transfers: [],
+    transactions: [
+      tx("1", A, START + 5 * DAY), tx("2", A, from + DAY),   // returning, verified before
+      tx("3", B, from + 2 * DAY + 1000),                     // new, verified in window, onboarded
+      tx("4", C, from + 3 * DAY),                            // agent
+    ],
+    whitelist: [wl("w1", A, START + DAY), wl("w2", B, from + 2 * DAY), wl("w3", C, from)],
+  };
+  const season = calculateWindow(input, from, new Set([C]));
+  assert.equal(season.realWallets, 2);
+  assert.equal(season.realVerified, 2);
+  assert.equal(season.activeWallets, 2);
+  assert.equal(season.newWallets, 1);
+  assert.equal(season.newVerified, 1);
+  assert.equal(season.newlyVerified, 1);
+  assert.equal(season.onboarded, 1);
+  assert.equal(season.transactions, 2);
 });

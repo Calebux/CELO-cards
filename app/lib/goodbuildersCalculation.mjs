@@ -139,3 +139,52 @@ export function calculateGoodBuilders(input) {
     daily: daily.reverse(),
   };
 }
+
+/**
+ * The same population as calculateGoodBuilders, from `fromMs` on, with the
+ * given wallets (our own agents) left out. Used for the season block on Ops.
+ * @param {Parameters<typeof calculateGoodBuilders>[0]} input
+ * @param {number} fromMs
+ * @param {Set<string>} excluded lower-case wallet addresses
+ */
+export function calculateWindow(input, fromMs, excluded) {
+  const cutoff = Date.parse(input.measuredAt);
+  const contracts = new Set(input.contracts);
+  const dedupe = rows => [...new Map(rows.map(row => [row.id, row])).values()];
+  const ours = row => P.has(row.from) || P.has(row.to);
+  const txs = dedupe(input.transactions).filter(row => ours(row) && row.ms >= START && row.ms <= cutoff);
+  const transfers = dedupe(input.transfers).filter(row => ours(row) && row.ms >= START && row.ms <= cutoff);
+  const touches = [
+    ...txs.map(row => ({ wallet: userOf(row), ms: row.ms, ok: row.ok, tx: true, value: 0 })),
+    ...transfers.map(row => ({ wallet: userOf(row), ms: row.ms, ok: true, tx: false, value: Number(row.rawValue) / 1e18 })),
+  ].filter(row => row.wallet && !P.has(row.wallet) && !contracts.has(row.wallet) && !excluded.has(row.wallet));
+  const firstTouch = new Map();
+  for (const row of touches) firstTouch.set(row.wallet, Math.min(firstTouch.get(row.wallet) ?? Infinity, row.ms));
+  const whitelist = dedupe(input.whitelist).filter(row => row.ms <= cutoff);
+  const everWhitelisted = new Set(whitelist.map(row => row.wallet));
+  const whitelistedInWindow = new Set(whitelist.filter(row => row.ms >= fromMs).map(row => row.wallet));
+  const all = new Set(touches.map(row => row.wallet));
+  const inWindow = touches.filter(row => row.ms >= fromMs);
+  const active = new Set(inWindow.map(row => row.wallet));
+  const fresh = [...active].filter(wallet => firstTouch.get(wallet) >= fromMs);
+  const okTimes = new Map();
+  for (const row of touches) if (row.ok) (okTimes.get(row.wallet) ?? okTimes.set(row.wallet, []).get(row.wallet)).push(row.ms);
+  const onboarded = new Set(whitelist
+    .filter(event => event.ms >= fromMs && !excluded.has(event.wallet)
+      && (okTimes.get(event.wallet) ?? []).some(ms => ms >= event.ms && ms <= event.ms + DAY))
+    .map(event => event.wallet));
+  return {
+    from: new Date(fromMs).toISOString(),
+    realWallets: all.size,
+    realVerified: [...all].filter(wallet => everWhitelisted.has(wallet)).length,
+    activeWallets: active.size,
+    activeVerified: [...active].filter(wallet => everWhitelisted.has(wallet)).length,
+    newWallets: fresh.length,
+    newVerified: fresh.filter(wallet => everWhitelisted.has(wallet)).length,
+    newlyVerified: fresh.filter(wallet => whitelistedInWindow.has(wallet)).length,
+    onboarded: onboarded.size,
+    transactions: inWindow.filter(row => row.tx).length,
+    gdTransfers: inWindow.filter(row => !row.tx).length,
+    gdVolume: inWindow.reduce((sum, row) => sum + row.value, 0),
+  };
+}

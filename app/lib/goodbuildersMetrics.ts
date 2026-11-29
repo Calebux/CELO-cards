@@ -21,6 +21,25 @@ export type GoodBuildersMetrics = {
   gdVolume: number;
   activeLast7d: number;
   activeLast30d: number;
+  /** Our own agent wallets, left out of `season` (they are counted above). */
+  agentWallets?: number;
+  /** Same definitions from the season start on, agent wallets removed. */
+  season?: GoodBuildersSeason;
+};
+
+export type GoodBuildersSeason = {
+  from: string;
+  realWallets: number;
+  realVerified: number;
+  activeWallets: number;
+  activeVerified: number;
+  newWallets: number;
+  newVerified: number;
+  newlyVerified: number;
+  onboarded: number;
+  transactions: number;
+  gdTransfers: number;
+  gdVolume: number;
 };
 
 export async function getGoodBuildersMetrics(): Promise<GoodBuildersMetrics | null> {

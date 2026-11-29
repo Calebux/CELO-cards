@@ -1,7 +1,7 @@
 // Refresh Ops from Blockscout while Dune is unavailable.
 // node --env-file=.env.local ops/refresh-goodbuilders.mjs [--save] [--resume]
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { calculateGoodBuilders, whitelistEventsFromPage, isCreatedContract, PROJECT, START, IDENTITY, GD } from "../app/lib/goodbuildersCalculation.mjs";
+import { calculateGoodBuilders, calculateWindow, whitelistEventsFromPage, isCreatedContract, PROJECT, START, IDENTITY, GD } from "../app/lib/goodbuildersCalculation.mjs";
 
 const BASE = "https://celo.blockscout.com";
 const PATH = new URL("../artifacts/goodbuilders-chain.json", import.meta.url);
@@ -149,6 +149,18 @@ for (let i = 0; i < candidates.length; i += 6) {
 }
 if (failed.length) throw new Error(`${failed.length} whitelist histories incomplete; no metrics saved. Retry with --resume.`);
 const report = calculateGoodBuilders({ ...chain, whitelist: Object.values(cache.wallets).flat() });
+// Season block: our own agent wallets come from their keys in .env.local
+// (AGENT_ADDRESSES lives only in Vercel), so this runs here, not in a request.
+const { privateKeyToAccount } = await import("viem/accounts");
+const agents = new Set();
+for (const [key, value] of Object.entries(process.env)) {
+  if (!/^BOT_WALLET_\d+_KEY$/.test(key) || !value) continue;
+  try { agents.add(privateKeyToAccount(value.startsWith("0x") ? value : `0x${value}`).address.toLowerCase()); } catch {}
+}
+const seasonFrom = Date.parse(process.env.OPS_SEASON_START ?? "2026-11-16T00:00:00+01:00");
+const input = { ...chain, whitelist: Object.values(cache.wallets).flat() };
+report.metrics.agentWallets = agents.size;
+report.metrics.season = calculateWindow(input, seasonFrom, agents);
 await writeFile(REPORT_PATH, JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report, null, 2));
 if (process.argv.includes("--save")) {
