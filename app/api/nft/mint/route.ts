@@ -3,6 +3,10 @@ import { getMintRecord, getAllMintedCards, recordMint } from "../../../lib/nft";
 import { checkRateLimit } from "../../../lib/rateLimit";
 import { getCardForgeProgress } from "../../../lib/cardMastery";
 import type { CardPerformanceStats } from "../../../lib/cardProgress";
+import { requirePlayerSession } from "../../../lib/playerAuth";
+import { getCardProgress } from "../../../lib/cardProgressServer";
+import { CARDS } from "../../../lib/gameData";
+import { readOwnedPremium } from "../../../lib/premiumOwnership";
 
 export const dynamic = "force-dynamic";
 
@@ -37,10 +41,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid address" }, { status: 400 });
   }
 
-  const { cardId, stats, txHash = null } = body;
+  const { cardId } = body;
   if (!cardId || typeof cardId !== "string") {
     return NextResponse.json({ error: "cardId is required" }, { status: 400 });
   }
+  const authenticated = await requirePlayerSession(req, address);
+  if (typeof authenticated !== "string") return authenticated;
+  const card = CARDS.find(item => item.id === cardId && !item.isWild);
+  if (!card) return NextResponse.json({ error: "Unknown card" }, { status: 400 });
+  if (card.isPremium && !(await readOwnedPremium(address)).includes(cardId)) return NextResponse.json({ error: "You do not own this card" }, { status: 403 });
+  const stats = (await getCardProgress(address)).cardPerformance[cardId];
 
   const allowed = await checkRateLimit(`ratelimit:nft-mint:${address}`, 5, 300);
   if (!allowed) {
@@ -53,8 +63,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Card already minted", record: existing }, { status: 409 });
   }
 
-  // Validate forge requirements using client-provided stats
-  if (stats) {
+  // Only server-earned progress can unlock a forge record.
+  {
     const forgeProgress = getCardForgeProgress(stats);
     if (!forgeProgress.ready) {
       const unmet = forgeProgress.requirements.filter(r => !r.complete).map(r => `${r.label}: ${r.current}/${r.target}`);
@@ -62,6 +72,6 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const record = await recordMint(address, cardId, txHash ?? null);
+  const record = await recordMint(address, cardId, null);
   return NextResponse.json({ ok: true, record });
 }

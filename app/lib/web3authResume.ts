@@ -1,3 +1,5 @@
+import { isAddress, type Address } from "viem";
+
 type AuthorizationCheck = () => Promise<boolean>;
 
 type RetryOptions = {
@@ -14,6 +16,23 @@ type RetryOptions = {
 
 const defaultSleep = (delayMs: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+
+// Redirect initialization can expose a provider before eth_accounts is ready.
+// Never let wagmi persist a "connected" session with no account to use.
+export async function waitForWeb3AuthAccounts(
+  read: () => Promise<unknown>,
+  options: { attempts?: number; sleep?: (delayMs: number) => Promise<void> } = {},
+): Promise<readonly [Address, ...Address[]]> {
+  const attempts = Math.max(1, options.attempts ?? 10);
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const accounts = await read();
+    if (Array.isArray(accounts) && accounts.length > 0 && accounts.every(account => typeof account === "string" && isAddress(account))) {
+      return accounts as [Address, ...Address[]];
+    }
+    if (attempt + 1 < attempts) await (options.sleep ?? defaultSleep)(500);
+  }
+  throw new Error("Your wallet did not return an account. Please try signing in again.");
+}
 
 /**
  * Web3Auth can report false briefly after init() while its redirect session is

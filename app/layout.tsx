@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { GLOBAL_CSS } from "./lib/globalCss";
+import { GameAudio } from "./components/GameAudio";
 // Material Icons moved to globals.css as self-hosted @font-face with font-display:swap
 // (was: package import that loaded all 5 variants with font-display:block — render-blocking)
 
@@ -9,7 +10,7 @@ export const metadata: Metadata = {
     default: "Action Order — On-Chain Card Fighting Game on Celo",
     template: "%s | Action Order",
   },
-  description: "Action Order is an on-chain card fighting game built on Celo. Pick your fighter, arrange your cards, and battle for G$ rewards in ranked matches and tournaments.",
+  description: "Action Order is an on-chain card fighting game built on Celo. Pick your fighter, arrange your cards, and battle for real rewards in ranked matches and tournaments.",
   keywords: ["action order", "celo", "card game", "fighting game", "web3", "blockchain", "gooddollar", "on-chain game"],
   manifest: "/manifest.json",
   appleWebApp: {
@@ -19,7 +20,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "Action Order — On-Chain Card Fighting Game",
-    description: "Pick your fighter, arrange your cards, and battle for G$ rewards on Celo.",
+    description: "Pick your fighter, arrange your cards, and battle for real rewards on Celo.",
     type: "website",
   },
 };
@@ -75,7 +76,7 @@ export default async function RootLayout({
   }catch(e){}
 })();` }} />
         {/* Service Worker — cache static assets for fast repeat visits */}
-        <script dangerouslySetInnerHTML={{ __html: `if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});}` }} />
+        <script dangerouslySetInnerHTML={{ __html: `if('serviceWorker' in navigator){if(/^(localhost|127\\.0\\.0\\.1|\\[::1\\])$/.test(location.hostname)){navigator.serviceWorker.getRegistrations().then(function(r){r.forEach(function(x){x.unregister();});});if(window.caches){caches.keys().then(function(k){k.forEach(function(n){caches.delete(n);});});}}else{navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});}}` }} />
         {/* LCP hero — tell the browser to fetch it before layout parses */}
         <link rel="preload" href="/new-assets/landing-hero.webp" as="image" type="image/webp" fetchPriority="high" />
         {/* Material Icons font — preload so it starts alongside HTML, not after CSS parses */}
@@ -95,6 +96,7 @@ export default async function RootLayout({
         <meta name="talentapp:project_verification" content="c7c221089ad6010ee547afb4beee250212ece55e86edb87f06f96fe73b256fa266df345aaee0c47506d8113e41f681c48f3c3603e08952907365b0a3cacf85f1" />
       </head>
       <body style={{ fontFamily: "var(--font-space-grotesk), sans-serif" }}>
+        <GameAudio />
         {children}
       </body>
     </html>

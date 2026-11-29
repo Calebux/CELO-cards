@@ -1,11 +1,13 @@
 "use client";
 
+import { playerFetch, configurePlayerAuth } from "./playerFetch";
+
 // WalletSync — mounts once inside Providers.
 // • In MiniPay WebView: auto-connects via the injected provider (no modal)
 // • Everywhere: keeps gameStore.playerAddress + playerName in sync with wagmi address
 
 import { useEffect, useSyncExternalStore } from "react";
-import { useAccount, useConnect, useConnectors } from "wagmi";
+import { useAccount, useConnect, useConnectors, useConfig } from "wagmi";
 import { useGameStore } from "./gameStore";
 import { isRedirectModeDevice, reportAuthFailure, reportResumeTiming } from "./authTelemetry";
 import { getMiniPayConnector, isMiniPay } from "./minipay";
@@ -20,6 +22,8 @@ import {
   subscribeWeb3AuthResuming,
 } from "./web3authSession";
 import { retryWeb3AuthAuthorization } from "./web3authResume";
+import { getAccount } from "@wagmi/core";
+import { connectWallet } from "./connectWallet";
 
 // True while a restored Web3Auth session is being re-attached to wagmi after an
 // OAuth redirect. Lets the sign-in button show progress instead of looking dead.
@@ -36,6 +40,8 @@ export function useWeb3AuthResuming(): boolean {
 let web3AuthResumeAttempted = false;
 
 export function WalletSync() {
+  const config = useConfig();
+  useEffect(() => { configurePlayerAuth(config); }, [config]);
   const { address, isConnected } = useAccount();
   const { connectAsync } = useConnect();
   const connectors = useConnectors();
@@ -93,7 +99,7 @@ export function WalletSync() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (isMiniPay() || isConnected) {
+    if (isMiniPay() || (isConnected && address)) {
       web3AuthResumeAttempted = false;
       return;
     }
@@ -163,7 +169,12 @@ export function WalletSync() {
         // a second connect landing on top of a live OAuth handshake is what
         // breaks the googleapis.com token exchange.
         if (isWeb3AuthSignInInFlight()) return;
-        await connectAsync({ connector: web3AuthConnector, chainId: celo.id });
+        // React's isConnected value belongs to the render that started this
+        // poll. Read the live store so a completed sign-in is not repeated, or
+        // another wallet selected while polling is not replaced by recovery.
+        const currentAccount = getAccount(config);
+        if (currentAccount.status === "connected" && currentAccount.address) return;
+        await connectWallet(config, web3AuthConnector, celo.id, { resume: true });
         // Record how long it took even on success: a resume that lands after
         // the user has already tapped SIGN IN is still a failed experience, and
         // only real-device timings show whether that gap is 2s or 12s.
@@ -184,7 +195,7 @@ export function WalletSync() {
     // resume outright — the user was still signed in, and the app had just
     // stopped trying to notice. The watchdog and the finally both clear the
     // resuming flag, so nothing can be left hanging.
-  }, [connectAsync, connectors, isConnected]);
+  }, [address, config, connectors, isConnected]);
 
   useEffect(() => {
     setPlayerAddress(address ?? null);
@@ -195,12 +206,17 @@ export function WalletSync() {
       setPlayerName("");
       return;
     }
-    void fetch(`/api/username?address=${address.toLowerCase()}&t=${Date.now()}`)
+    let cancelled = false;
+    // `mp` tells the server which surface this wallet plays on. Sent from here
+    // and nowhere else: this is the connected wallet, so the tag lands on the
+    // right address — a name lookup for someone else must not tag them.
+    void playerFetch(`/api/username?address=${address.toLowerCase()}&mp=${isMiniPay() ? "1" : "0"}&t=${Date.now()}`)
       .then((r) => r.json())
       .then((d: { username?: string | null }) => {
-        setPlayerName(d.username ?? "");
+        if (!cancelled) setPlayerName(d.username ?? "");
       })
       .catch(() => {});
+    return () => { cancelled = true; };
   }, [address, setPlayerName]);
 
   useEffect(() => {

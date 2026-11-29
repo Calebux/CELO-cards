@@ -1,10 +1,12 @@
+import { cardCeloAmount as ptsToCelo, cardStableAmount as ptsToStable, cardGdollarAmount as ptsToGdollar } from "../../../lib/cardPurchase";
+import { fulfillPayment } from "../../../lib/paymentLedger";
 import { NextRequest, NextResponse } from "next/server";
-import { createPublicClient, decodeFunctionData, http, parseUnits, parseAbiItem } from "viem";
+import { createPublicClient, decodeFunctionData, http, parseAbiItem } from "viem";
 import { celo } from "viem/chains";
 import { CARDS } from "../../../lib/gameData";
 import { recordBlackMarketPurchaseActivity } from "../../../lib/opsActivity";
 import { sanitizePlayerName } from "../../../lib/rateLimit";
-import { redis } from "../../../lib/redis";
+import { isRedisConfigured, redis } from "../../../lib/redis";
 import {
   TREASURY_ADDRESS,
   TREASURY_MINIPAY_ADDRESS,
@@ -30,18 +32,6 @@ function ownedPremiumKey(address: string) {
   return `owned-premium:${address.toLowerCase()}`;
 }
 
-// Mirror the client's point→on-chain conversions (app/(app)/black-market/page.tsx)
-// exactly so a legitimate payment always verifies.
-function ptsToStable(pts: number, decimals: number): bigint {
-  return parseUnits((pts / 1000 * 0.08).toFixed(6) as `${number}`, decimals);
-}
-function ptsToGdollar(pts: number): bigint {
-  return parseUnits((pts * 0.08).toFixed(6) as `${number}`, 18);
-}
-function ptsToCelo(pts: number): bigint {
-  return parseUnits((pts / 1000).toFixed(6) as `${number}`, 18);
-}
-
 const STABLE_TOKENS = {
   usdt: { address: USDT_CONTRACT, decimals: 6 },
   usdc: { address: USDC_CONTRACT, decimals: 6 },
@@ -58,6 +48,15 @@ const STABLE_TOKENS = {
  * to restore them, even though the record here was intact the whole time.
  */
 export async function GET(req: NextRequest) {
+  if (req.nextUrl.searchParams.get("checkout") === "1") {
+    if (!isRedisConfigured) return NextResponse.json({ error: "Purchases are unavailable in this local environment." }, { status: 503 });
+    try {
+      await redis.get("market:health");
+      return NextResponse.json({ ready: true }, { headers: { "Cache-Control": "no-store" } });
+    } catch {
+      return NextResponse.json({ error: "The market is temporarily unavailable. Please try again." }, { status: 503 });
+    }
+  }
   const address = req.nextUrl.searchParams.get("address")?.toLowerCase();
   if (!address || !/^0x[0-9a-f]{40}$/.test(address)) {
     return NextResponse.json({ error: "Invalid address" }, { status: 400 });
@@ -70,6 +69,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (!isRedisConfigured) return NextResponse.json({ error: "Purchases are unavailable in this local environment." }, { status: 503 });
   let body: {
     address?: string;
     playerName?: string | null;
@@ -113,26 +113,16 @@ export async function POST(req: NextRequest) {
   // Price is the card's authoritative price, never the caller-supplied value.
   const pricePoints = card.price ?? 3000;
 
-  // ── Atomically claim the transaction before crediting (dedup + replay-safe)
-  const txKey = `black-market-tx:${txHash}`;
-  const reserved = await redis.set(txKey, "1", { nx: true });
-  if (!reserved) {
-    // Already processed. Idempotent if this wallet already owns the card.
-    const owned = await redis.smembers(ownedPremiumKey(buyer));
-    if (owned.includes(card.id)) return NextResponse.json({ ok: true });
-    return NextResponse.json({ error: "Transaction already used" }, { status: 409 });
-  }
-
   // ── Verify the on-chain payment ───────────────────────────────────────────
   const verified = await verifyPayment(currency, txHash, buyer, pricePoints).catch(() => false);
   if (!verified) {
-    // Release the claim so a legitimate retry (e.g. tx not yet mined) can succeed.
-    await redis.del(txKey).catch(() => {});
     return NextResponse.json({ error: "Payment not verified", pending: true }, { status: 402 });
   }
 
   // ── Grant ownership (authoritative) + record telemetry ────────────────────
-  await redis.sadd(ownedPremiumKey(buyer), card.id);
+  const result = await fulfillPayment({ kind: "card", address: buyer, item: card.id, txHash });
+  if (result === "used") return NextResponse.json({ error: "Transaction already used for another purchase" }, { status: 409 });
+  if (result === "already") return NextResponse.json({ ok: true });
   await recordBlackMarketPurchaseActivity({
     address,
     playerName: sanitizePlayerName(body.playerName),

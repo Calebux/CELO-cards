@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMiniPayMode } from "../lib/premiumPayments";
 import { DESIGN_W, DESIGN_H } from "../lib/designConstants";
 import { useGameFrameScale } from "../lib/mobile";
@@ -28,6 +28,10 @@ export function ShareCard({ won, playerChar, opponentChar, playerRounds, opponen
   const isMp = useMiniPayMode();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  // A PNG of the finished card. Inside MiniPay this is rendered as an <img>
+  // rather than the <canvas>, because long-pressing an image offers "save" in
+  // an Android WebView and long-pressing a canvas offers nothing.
+  const [pngUrl, setPngUrl] = useState<string | null>(null);
 
   useGameFrameScale(wrapRef);
 
@@ -118,9 +122,28 @@ export function ShareCard({ won, playerChar, opponentChar, playerRounds, opponen
       ctx.textAlign = "center";
       ctx.fillText(won ? "VICTORY" : "DEFEAT", CARD_W / 2, CARD_H * 0.5);
       ctx.textAlign = "left";
+      try {
+        setPngUrl(canvas.toDataURL("image/png"));
+      } catch {
+        // A tainted canvas cannot be exported. Sharing still works from the
+        // blob path below; only the long-press fallback is lost.
+      }
     };
     img.src = playerChar.standingArt;
   }, [won, playerChar, opponentChar, playerRounds, opponentRounds]);
+
+  // MiniPay gets the PNG as an <img> rather than the <canvas>. Not for saving
+  // — MiniPay's WebView implements no image context menu, so a long press
+  // buzzes and does nothing — it just costs nothing and is the element that
+  // would work if that ever changed.
+  const showAsImage = isMp && Boolean(pngUrl);
+  const cardStyle: React.CSSProperties = {
+    borderRadius: 12,
+    boxShadow: `0 0 40px ${won ? "rgba(74,222,128,0.4)" : "rgba(248,113,113,0.4)"}`,
+    maxWidth: isMp ? 500 : "80vw",
+    maxHeight: isMp ? 700 : "60vh",
+    objectFit: "contain",
+  };
 
   const handleDownload = () => {
     const canvas = canvasRef.current;
@@ -146,8 +169,11 @@ export function ShareCard({ won, playerChar, opponentChar, playerRounds, opponen
               text: `${playerRounds}–${opponentRounds} as ${playerChar.name} vs ${opponentChar.name} on @Celo #ActionOrder`,
             });
             return;
-          } catch {
-            // fall through to download
+          } catch (e) {
+            // Dismissing the share sheet is a choice, not a failure — falling
+            // through to a download here would save a file they just declined
+            // to share.
+            if ((e as Error)?.name === "AbortError") return;
           }
         }
       }
@@ -155,13 +181,19 @@ export function ShareCard({ won, playerChar, opponentChar, playerRounds, opponen
     }, "image/png");
   };
 
-  const handleXShare = () => {
+  const xIntentUrl = (() => {
     const emoji = won ? "🏆" : "⚔️";
     const score = `${playerRounds}-${opponentRounds}`;
     const tweet = `${emoji} Just ${won ? "won" : "lost"} ${score} as ${playerChar.name} vs ${opponentChar.name} on Action Order!\n\nOn-chain card game on @Celo 🎮\n#ActionOrder #Celo`;
-    if (typeof window !== "undefined") {
-      window.open(`https://x.com/intent/tweet?text=${encodeURIComponent(tweet)}`, "_blank", "noopener");
-    }
+    return `https://x.com/intent/tweet?text=${encodeURIComponent(tweet)}`;
+  })();
+
+  const handleXShare = () => {
+    if (typeof window === "undefined") return;
+    // window.open can be refused outright in a WebView. Navigating is worse
+    // than a new tab but better than nothing happening.
+    const opened = window.open(xIntentUrl, "_blank", "noopener");
+    if (!opened) window.location.href = xIntentUrl;
   };
 
   return (
@@ -176,6 +208,7 @@ export function ShareCard({ won, playerChar, opponentChar, playerRounds, opponen
     >
       <div
         ref={wrapRef}
+        data-ao-frame=""
         style={{
           width: DESIGN_W,
           height: DESIGN_H,
@@ -199,15 +232,14 @@ export function ShareCard({ won, playerChar, opponentChar, playerRounds, opponen
             ref={canvasRef}
             width={CARD_W}
             height={CARD_H}
-            style={{
-              borderRadius: 12,
-              boxShadow: `0 0 40px ${won ? "rgba(74,222,128,0.4)" : "rgba(248,113,113,0.4)"}`,
-              maxWidth: isMp ? 500 : "80vw",
-              maxHeight: isMp ? 700 : "60vh",
-              objectFit: "contain",
-            }}
+            style={{ ...cardStyle, display: showAsImage ? "none" : "block" }}
           />
+          {showAsImage && (
+            <img src={pngUrl!} alt="Match result card" style={cardStyle} />
+          )}
+
           <div style={{ display: "flex", gap: isMp ? 14 : 10 }}>
+            {!isMp && (
             <button
               onClick={() => void handleShare()}
               style={{
@@ -218,9 +250,11 @@ export function ShareCard({ won, playerChar, opponentChar, playerRounds, opponen
                 display: "flex", alignItems: "center", gap: 8,
               }}
             >
-              <span className="material-icons" style={{ fontSize: isMp ? 20 : 16 }}>share</span>
+              <span className="material-icons" style={{ fontSize: 16 }}>share</span>
               SHARE
             </button>
+            )}
+            {!isMp && (
             <button
               onClick={handleDownload}
               style={{
@@ -231,21 +265,44 @@ export function ShareCard({ won, playerChar, opponentChar, playerRounds, opponen
                 display: "flex", alignItems: "center", gap: 8,
               }}
             >
-              <span className="material-icons" style={{ fontSize: isMp ? 20 : 16 }}>download</span>
+              <span className="material-icons" style={{ fontSize: 16 }}>download</span>
               SAVE
             </button>
+            )}
+            {isMp ? (
+              // An anchor, not window.open — a WebView will refuse the popup but
+              // hands a link off to the system browser. This is the only way out
+              // of the card in MiniPay, so it does not get to be the fragile one.
+              <a
+                href={xIntentUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  padding: "15px 30px", borderRadius: 6, textDecoration: "none",
+                  background: "rgba(86,164,203,0.15)", border: "1.5px solid #56a4cb",
+                  color: "#b9e7f4", fontSize: 15, fontWeight: 700,
+                  letterSpacing: 2, textTransform: "uppercase", fontFamily: "inherit",
+                  display: "flex", alignItems: "center", gap: 8,
+                }}
+                title="Share on X"
+              >
+                <span style={{ fontFamily: "serif", fontSize: 20, fontWeight: 900 }}>𝕏</span>
+                SHARE
+              </a>
+            ) : (
             <button
               onClick={handleXShare}
               style={{
-                width: isMp ? 58 : 46, height: isMp ? 58 : 46, borderRadius: 6, cursor: "pointer",
+                width: 46, height: 46, borderRadius: 6, cursor: "pointer",
                 background: "rgba(0,0,0,0.3)", border: "1px solid rgba(255,255,255,0.12)",
-                color: "#e2e8f0", fontSize: isMp ? 22 : 17, fontWeight: 900,
+                color: "#e2e8f0", fontSize: 17, fontWeight: 900,
                 fontFamily: "serif", display: "flex", alignItems: "center", justifyContent: "center",
               }}
               title="Share on X"
             >
               𝕏
             </button>
+            )}
             <button
               onClick={onClose}
               style={{

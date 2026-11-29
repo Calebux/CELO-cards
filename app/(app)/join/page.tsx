@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import dynamic from "next/dynamic";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -135,7 +137,7 @@ function JoinMatchContent() {
 
     // Verify the match exists before routing
     try {
-      const res = await fetch(`/api/match/${matchCode}?role=joiner`);
+      const res = await playerFetch(`/api/match/${matchCode}?role=joiner`);
       if (!res.ok) {
         if (res.status === 410) {
           setError("That match is inactive. Ask the host to resume it first.");
@@ -181,7 +183,8 @@ function JoinMatchContent() {
   return (
     <>
     <div style={{ width: "100vw", height: "100vh", overflow: "hidden", position: "fixed", backgroundColor: "#000", fontFamily: "var(--font-space-grotesk), sans-serif" }}>
-      <div ref={wrapRef} style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
+      <div ref={wrapRef}
+        data-ao-frame="" style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
 
         {/* Background */}
         <MiniPayImage src={BG_IMAGE} alt="" minipayWidth={1280} minipayQuality={54} priority style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", pointerEvents: "none" }} />

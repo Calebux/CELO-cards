@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -293,7 +295,7 @@ export default function Loadout() {
 
     const syncFromServer = async () => {
       try {
-        const res = await fetch(`/api/match/${matchId}?role=${playerRole}`);
+        const res = await playerFetch(`/api/match/${matchId}?role=${playerRole}`);
         if (!res.ok) return;
         const data = await res.json() as {
           phase: "waiting-for-opponent" | "resolved" | "lobby" | "timed-out";
@@ -455,7 +457,7 @@ export default function Loadout() {
     const pollOnce = async () => {
       if (!matchId || !playerRole) return;
       try {
-        const res = await fetch(`/api/match/${matchId}?role=${playerRole}`);
+        const res = await playerFetch(`/api/match/${matchId}?role=${playerRole}`);
         if (!res.ok) {
           let errorMessage = "Failed to sync match state.";
           try {
@@ -650,7 +652,7 @@ export default function Loadout() {
               payload: {},
             })
           : undefined;
-        await fetch(`/api/match/${matchId}`, {
+        await playerFetch(`/api/match/${matchId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "quit", role: playerRole, matchAuth }),
@@ -701,8 +703,12 @@ export default function Loadout() {
 
     // Solo path — unchanged
     if (!playerRole || !matchId) {
-      await lockOrder();
-      router.push("/gameplay");
+      try {
+        await lockOrder();
+        router.push("/gameplay");
+      } catch (error) {
+        setLockError(error instanceof Error ? error.message : "Could not confirm this round. Please retry.");
+      }
       return;
     }
 
@@ -813,7 +819,8 @@ export default function Loadout() {
 
   return (
     <div style={{ width: "100vw", height: "100vh", overflow: "hidden", position: "fixed", backgroundColor: "#000", fontFamily: "var(--font-space-grotesk), sans-serif" }}>
-      <div ref={wrapRef} style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
+      <div ref={wrapRef}
+        data-ao-frame="" style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
 
         {/* Background */}
         <MiniPayImage src={BG_MAIN} alt="" minipayWidth={1280} minipayQuality={56} priority style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", pointerEvents: "none" }} />
@@ -1650,7 +1657,7 @@ export default function Loadout() {
                     const p = pendingSubmitRef.current;
                     if (!p || !matchId) return;
                     try {
-                      await fetch(`/api/match/${matchId}`, {
+                      await playerFetch(`/api/match/${matchId}`, {
                         method: "PATCH",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify(p),

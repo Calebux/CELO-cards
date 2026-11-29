@@ -1,3 +1,4 @@
+import { playerFetch } from "./playerFetch";
 import { computeOrderCommit } from "./commitReveal";
 import type { MatchActionAuth } from "./matchAuth";
 
@@ -57,7 +58,7 @@ const BOTH_COMMIT_TIMEOUT_MS = 120_000;
 const BOTH_COMMIT_POLL_MS = 1_500;
 
 async function patchMatch(matchId: string, body: Record<string, unknown>): Promise<Response> {
-  return fetch(`/api/match/${matchId}`, {
+  return playerFetch(`/api/match/${matchId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -89,7 +90,7 @@ export async function submitMatchOrder(args: SubmitArgs): Promise<Response> {
   // Wager: ask the server whether this match uses commit-reveal.
   let useCommitReveal = false;
   try {
-    const stateRes = await fetch(`/api/match/${matchId}?role=${role}`);
+    const stateRes = await playerFetch(`/api/match/${matchId}?role=${role}`);
     if (stateRes.ok) {
       const state = await stateRes.json() as { commitReveal?: boolean };
       useCommitReveal = state.commitReveal === true;
@@ -119,7 +120,7 @@ export async function submitMatchOrder(args: SubmitArgs): Promise<Response> {
   for (;;) {
     let bothCommitted = false;
     try {
-      const res = await fetch(`/api/match/${matchId}?role=${role}`);
+      const res = await playerFetch(`/api/match/${matchId}?role=${role}`);
       if (res.ok) {
         const state = await res.json() as { bothCommitted?: boolean; abortedBy?: string | null };
         if (state.abortedBy) return jsonError("Opponent left the match.", 410);

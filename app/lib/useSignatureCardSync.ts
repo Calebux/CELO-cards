@@ -1,6 +1,7 @@
 "use client";
 
-import { useAccount, useSignTypedData } from "wagmi";
+import { useAccount, useConfig, useSignTypedData } from "wagmi";
+import { getAccount } from "wagmi/actions";
 import {
   ATTUNEMENT_LIMIT,
   CARD_PROGRESS_TYPED_DOMAIN,
@@ -17,6 +18,7 @@ type AttunementSnapshot = {
 
 export function useAttunementSync() {
   const { address } = useAccount();
+  const config = useConfig();
   const { signTypedDataAsync } = useSignTypedData();
   const hydrateCardProgress = useGameStore((state) => state.hydrateCardProgress);
 
@@ -63,6 +65,7 @@ export function useAttunementSync() {
       throw new Error(data?.error ?? "Failed to update attuned cards.");
     }
 
+    if (getAccount(config).address?.toLowerCase() !== lower) throw new Error("Account changed. Reopen your collection.");
     hydrateCardProgress(data.snapshot);
     return data.snapshot;
   };

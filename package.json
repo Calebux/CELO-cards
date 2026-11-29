@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
+    "ops:refresh": "node --env-file=.env.local ops/refresh-goodbuilders.mjs --save",
     "dev": "next dev",
+    "dev:portrait": "node dev/portrait.mjs",
     "build": "next build --webpack",
     "start": "next start",
     "test:unit": "node --env-file=.env.local --import tsx --test test-unit/*.test.ts",
@@ -11,13 +13,16 @@
     "bot:fast": "node scripts/bot-play.mjs",
     "tx:enter:6": "node --env-file=.env.local scripts/enter-matches.mjs 6",
     "tx:enter:36": "node --env-file=.env.local scripts/enter-matches.mjs 36",
-    "tx:passes:6": "node --env-file=.env.local scripts/buy-passes.mjs 6"
+    "tx:passes:6": "node --env-file=.env.local scripts/buy-passes.mjs 6",
+    "test:security": "node --test test-security/security.test.cjs",
+    "test:portrait": "node test-portrait/browser.cjs"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "@goodagent/widget": "0.3.5",
     "@goodsdks/citizen-sdk": "^1.2.7",
     "@rainbow-me/rainbowkit": "^2.2.4",
     "@tanstack/react-query": "^5.72.2",
@@ -25,7 +30,11 @@
     "@web3auth/base": "^9.7.0",
     "@web3auth/ethereum-provider": "^9.7.0",
     "@web3auth/modal": "^10.16.0",
-    "next": "^16.1.6",
+    "@x402/core": "^2.31.0",
+    "@x402/evm": "^2.31.0",
+    "@x402/extensions": "^2.31.0",
+    "@x402/svm": "^2.31.0",
+    "next": "^16.4.6",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "valtio": "^2.3.1",
@@ -50,5 +59,10 @@
     "tailwindcss": "^4.2.1",
     "typescript": "^5.9.3"
   },
-  "type": "module"
+  "type": "module",
+  "overrides": {
+    "viem": {
+      "ws": "^8.21.0"
+    }
+  }
 }

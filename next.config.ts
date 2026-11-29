@@ -1,13 +1,28 @@
 import type { NextConfig } from "next";
+import { networkInterfaces } from "node:os";
 
 const ONE_YEAR = 60 * 60 * 24 * 365;
 
 const nextConfig: NextConfig = {
+  // Phones reach next dev through this computer's LAN address. Allow only
+  // private IPv4 addresses actually assigned to it, not arbitrary origins.
+  allowedDevOrigins: Object.values(networkInterfaces()).flatMap(entries =>
+    (entries ?? []).filter(entry => entry.family === "IPv4" && !entry.internal &&
+      /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address)
+    ).map(entry => entry.address)
+  ),
+  // Keep the dev badge from covering the mobile preview's bottom controls.
+  devIndicators: false,
+  transpilePackages: ["@goodagent/widget"],
   turbopack: {
     root: __dirname,
   },
   compress: true,
   poweredByHeader: false,
+  async redirects() {
+    // Retired bookmarks should leave before mounting the app wallet/layout.
+    return [{ source: "/agents", destination: "/", permanent: true }];
+  },
   experimental: {
     // Tree-shake large web3 packages — only bundle actually-used exports
     optimizePackageImports: ["wagmi", "viem", "@rainbow-me/rainbowkit", "@tanstack/react-query"],

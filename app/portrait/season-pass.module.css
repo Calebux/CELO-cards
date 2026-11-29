@@ -1,0 +1,30 @@
+.tile { display: flex; gap: 9px; align-items: center; min-height: 74px; width: 100%; min-width: 0; padding: 11px; text-align: left; border: 1px solid #fbcc5c88; border-radius: 5px; background: linear-gradient(130deg, #342a16ee, #101927ed); box-shadow: inset 0 0 18px #fbcc5c0d; }
+.tile > span:first-child { color: #fbcc5c; font-size: 24px; }
+.tile strong { display: block; font-size: 10px; font-weight: 800; letter-spacing: .7px; color: #ffe7a8; }
+.tile small { display: block; font-size: 8px; line-height: 1.5; margin-top: 5px; color: #cdbd98; }
+.tile:hover, .callout:hover { border-color: #ffe7a8; }
+.callout { width: 100%; display: flex; align-items: center; gap: 12px; padding: 16px 12px; margin-bottom: 18px; border: 1px solid #fbcc5c66; border-radius: 5px; background: linear-gradient(120deg, #2c2418, #0c1523); text-align: left; }
+.callout > span:first-child { color: #fbcc5c; font-size: 28px; }
+.callout > span:last-child { color: #fbcc5c; margin-left: auto; }
+.callout strong { color: #ffe7a8; font-size: 10px; display: block; letter-spacing: .7px; }
+.callout small { color: #c4bdad; font-size: 11px; line-height: 1.6; display: block; margin-top: 5px; }
+.pass { isolation: isolate; position: relative; min-height: 360px; padding: 20px; border: 1px solid #fbcc5c99; background: #101726; overflow: hidden; clip-path: polygon(0 0,calc(100% - 20px) 0,100% 20px,100% 100%,20px 100%,0 calc(100% - 20px)); box-shadow: inset 0 0 30px #fbcc5c19; }
+.pass > img { position: absolute; z-index: -2; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 65% center; }
+.pass::after { content: ''; position: absolute; z-index: -1; inset: 0; background: linear-gradient(100deg, #080e1aee, #080e1a55), linear-gradient(0deg, #080e1a 3%, transparent 90%); }
+.passTop, .passBottom { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.passTop { font-size: 9px; color: #fbcc5c; letter-spacing: 2px; font-weight: 800; }
+.passTop > span:last-child { font-size: 30px; }
+.passCopy { padding: 34px 0 30px; }
+.passCopy p { color: #f5d68e; font-size: 9px; letter-spacing: 3px; margin-bottom: 12px; }
+.passCopy h2 { color: #fff0cd; font-size: 38px; font-weight: 900; line-height: 1.08; letter-spacing: -.5px; text-shadow: 0 2px 18px #000; }
+.badge { display: inline-block; font-size: 8px; font-weight: 800; letter-spacing: 1px; color: #ffe5a0; margin-top: 20px; border: 1px solid #fbcc5c66; padding: 8px 10px; background: #171c25c9; }
+.passBottom { padding-top: 16px; border-top: 1px dashed #fbcc5c55; font-size: 8px; letter-spacing: .7px; color: #b6c4ce; flex-wrap: wrap; }
+.passBottom strong { color: #fbcc5c; }
+.intro { color: #d3e2ee; font-size: 14px; line-height: 1.7; margin: 22px 0; }
+.perks { margin-bottom: 20px; }
+.perks > div { display: flex; align-items: center; gap: 14px; padding: 16px 0; border-bottom: 1px solid #56a4cb33; }
+.perks > div > span:first-child { color: #fbcc5c; font-size: 26px; }
+.perks strong { display: block; font-size: 11px; color: #e5e9e9; letter-spacing: .7px; }
+.perks small { display: block; margin-top: 7px; font-size: 12px; line-height: 1.6; color: #a9bdce; }
+.buy { border-color: #fbcc5c99; background: linear-gradient(110deg, #49391f, #222434); color: #ffe7a8; }
+.purchaseActions { display: grid; gap: 10px; margin-bottom: 18px; }

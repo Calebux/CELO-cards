@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getStreak, checkInStreak } from "../../lib/streak";
 import { recordMatchResult } from "../../lib/leaderboard";
 import { checkRateLimit } from "../../lib/rateLimit";
+import { requirePlayerSession } from "../../lib/playerAuth";
+import { withMatchLock } from "../../lib/matchLock";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +37,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Too many requests. Please wait before trying again." }, { status: 429 });
   }
 
+  const authenticated = await requirePlayerSession(req, address);
+  if (typeof authenticated !== "string") return authenticated;
+  return withMatchLock<NextResponse>(`streak:${address}`, async () => {
   const { streak, wasAlreadyCheckedIn, bonusPoints } = await checkInStreak(address);
 
   if (!wasAlreadyCheckedIn && bonusPoints > 0) {
@@ -47,4 +52,5 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json({ streak, wasAlreadyCheckedIn, bonusPoints });
+  }, () => NextResponse.json({ error: "Check-in is busy. Refresh your streak before retrying." }, { status: 409 }));
 }

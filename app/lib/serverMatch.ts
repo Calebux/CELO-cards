@@ -5,6 +5,7 @@ const FREE_MATCH_STALE_MS = 10 * 60 * 1000;
 const PAID_MATCH_STALE_MS = 60 * 60 * 1000;
 
 export interface PlayerSlot {
+  gameplayBinding?: string;
   charId: string | null;
   playerName: string | null;
   address: string | null;
@@ -28,6 +29,8 @@ export interface ServerMatch {
   lastActivity: number;
   joinWindowExpiresAt: number | null;
   mode: MultiplayerMode;
+  privateRoom?: boolean;
+  previousRounds?: Array<{ round: number; slots: SlotResult[]; hostWins: number; joinerWins: number }>;
   host: PlayerSlot;
   joiner: PlayerSlot;
   round: number;

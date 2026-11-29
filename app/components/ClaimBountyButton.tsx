@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useAccount, useSignMessage } from "wagmi";
+import { useMiniPayMode } from "../lib/premiumPayments";
 import { buildBountyClaimAuthMessage } from "../lib/treasuryAuth";
 import { formatGdollar } from "../lib/bountyConfig";
 import { isUserRejectedTx } from "../lib/txErrors";
@@ -20,12 +21,18 @@ type ClaimInfo = {
   closed: boolean;
   usd: number;
   amountGdollar: number;
+  amountUsdt: number;
   alreadyClaimed: boolean;
   txHash: string | null;
 };
 
 export function ClaimBountyButton({ compact = false }: { compact?: boolean }) {
   const { address } = useAccount();
+  // MiniPay is paid in USDT and web in G$ — GoodDollar cannot operate inside the
+  // Mini App, so the prize has to settle in something else there. USDT is
+  // dollar-denominated like the prize, so MiniPay players see the plain figure
+  // with no conversion and no G$ anywhere in the flow.
+  const isMp = useMiniPayMode();
   const { signMessageAsync } = useSignMessage();
   const [info, setInfo] = useState<ClaimInfo | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,9 +47,12 @@ export function ClaimBountyButton({ compact = false }: { compact?: boolean }) {
       .then((d: ClaimInfo) => { if (!cancelled) { setInfo(d); setTxHash(d.txHash); } })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [address]);
+  }, [address, isMp]);
 
   if (!address || !info || info.usd <= 0) return null;
+
+  // What this player is actually paid in, and how it reads on the button.
+  const payoutLabel = isMp ? `${info.amountUsdt} USDT` : formatGdollar(info.usd);
 
   const done = info.alreadyClaimed || !!txHash;
 
@@ -66,7 +76,12 @@ export function ClaimBountyButton({ compact = false }: { compact?: boolean }) {
       const res = await fetch("/api/bounty/claim", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address, day: info.day, signature }),
+        // `minipay` is a hint, not a choice: the server ORs it with the user
+        // agent and it can only route a claim to USDT, never to G$. useMiniPayMode
+        // reads window.ethereum.isMiniPay, which the header alone can miss — and
+        // missing it would put a G$ verification prompt in front of a MiniPay
+        // player. The currency itself is no longer the client's to name.
+        body: JSON.stringify({ address, day: info.day, signature, minipay: isMp }),
       });
       const data = await res.json() as { ok?: boolean; txHash?: string; error?: string };
       if (!res.ok || !data.ok) {
@@ -88,7 +103,7 @@ export function ClaimBountyButton({ compact = false }: { compact?: boolean }) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
         <span style={{ fontSize: compact ? 12 : 11, fontWeight: 800, color: "#4ade80", letterSpacing: 0.3 }}>
-          ✅ Paid · {formatGdollar(info.usd)}{dayLabel ? ` · ${dayLabel}` : ""}
+          ✅ Paid · {payoutLabel}{dayLabel ? ` · ${dayLabel}` : ""}
         </span>
         {txHash && (
           <a href={`https://celoscan.io/tx/${txHash}`} target="_blank" rel="noopener noreferrer"
@@ -115,7 +130,7 @@ export function ClaimBountyButton({ compact = false }: { compact?: boolean }) {
       >
         {busy
           ? "Claiming…"
-          : `💰 Claim $${info.usd} (${formatGdollar(info.usd)})${dayLabel ? ` · ${dayLabel}` : ""}`}
+          : `💰 Claim $${info.usd} (${payoutLabel})${dayLabel ? ` · ${dayLabel}` : ""}`}
       </button>
       {error && (
         <span role="alert" style={{ fontSize: compact ? 11 : 9.5, color: "#f87171", lineHeight: 1.4 }}>{error}</span>

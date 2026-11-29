@@ -10,11 +10,13 @@
 import { redis } from "./redis";
 import { TREASURY_ADDRESS, TREASURY_MINIPAY_ADDRESS } from "./cusd";
 import { privateKeyToAccount } from "viem/accounts";
+import { resolveAgentStatus } from "./goodagent-server";
 
 // Prize config lives in the dependency-free bountyConfig module so client pages
 // can announce it without pulling redis/viem in. Re-exported here so server
 // callers have a single import.
 import {
+  orderBountyRows,
   BOUNTY_MIN_POINTS_TO_WIN,
   BOUNTY_PARTICIPATION_POOL_USD,
   BOUNTY_POOL_USD,
@@ -22,16 +24,25 @@ import {
   BOUNTY_TOP_N,
   BOUNTY_GDOLLAR_PER_USD,
   BOUNTY_CLAIM_URL,
+  BOUNTY_CAMPAIGNS,
   BOUNTY_PAUSED_FROM_DAY,
-  BOUNTY_RESUMES_ON_DAY,
   BOUNTY_WINS_PER_DAY,
+  BOUNTY_WINS_PER_DAY_RAISED,
+  BOUNTY_WINS_RAISED_FROM_DAY,
+  bountyWinsPerDay,
+  HOUSE_LOSS_POINTS_PER_DAY,
+  HOUSE_BOSS_WINS_COUNTED_PER_DAY,
+  bountyCampaignFor,
   bountyDayUTC,
+  bountyDaysLeftInCampaign,
   bountyIsFinalPayingDay,
   bountyParticipationRecipients,
   bountyParticipationShareUsd,
   bountyPausedOn,
   bountyPrizeForRank,
+  lastPayingDayAtOrBefore,
   meetsBountyThreshold,
+  nextBountyPayingDay,
   usdToGdollar,
 } from "./bountyConfig";
 
@@ -43,15 +54,22 @@ export {
   BOUNTY_TOP_N,
   BOUNTY_GDOLLAR_PER_USD,
   BOUNTY_CLAIM_URL,
+  BOUNTY_CAMPAIGNS,
   BOUNTY_PAUSED_FROM_DAY,
-  BOUNTY_RESUMES_ON_DAY,
+  bountyCampaignFor,
   bountyDayUTC,
+  bountyDaysLeftInCampaign,
   bountyIsFinalPayingDay,
   bountyParticipationRecipients,
   bountyParticipationShareUsd,
   bountyPausedOn,
   bountyPrizeForRank,
+  bountyWinsPerDay,
+  BOUNTY_WINS_PER_DAY_RAISED,
+  BOUNTY_WINS_RAISED_FROM_DAY,
+  lastPayingDayAtOrBefore,
   meetsBountyThreshold,
+  nextBountyPayingDay,
   usdToGdollar,
 };
 
@@ -72,24 +90,18 @@ const BOUNTY_TTL_SECONDS = 8 * 24 * 60 * 60;
 // 22%-win-rate player burned all ten slots on defeats worth 10 points each and
 // became mathematically unable to reach the threshold, with nothing on screen
 // saying why.
+// The BASE allowance, i.e. the one in force before the raise. It is a constant,
+// so it cannot describe a dated change: anything scoring or displaying a
+// specific day must call bountyWinsPerDay(day) instead. Kept because the
+// invariant tests want the smaller of the two — a threshold reachable under the
+// base allowance is reachable under every later one.
 export const HOUSE_WINS_COUNTED_PER_DAY = BOUNTY_WINS_PER_DAY;
 
-// Losses no longer consume the win allowance, so they need their own ceiling —
-// otherwise losing on purpose becomes unlimited points. Ten losses' worth.
-export const HOUSE_LOSS_POINTS_PER_DAY = 100;
+// Re-exported from bountyConfig so client components can show the ceiling
+// without pulling redis into the bundle.
+export { HOUSE_LOSS_POINTS_PER_DAY, HOUSE_BOSS_WINS_COUNTED_PER_DAY } from "./bountyConfig";
 
-// House Boss fights (the AI at tier 3) sit outside the win allowance entirely.
-//
-// A run is five fights and every fight spends a win slot, so ten wins is exactly
-// two complete runs — while the boss is fights 4 and 5, meaning each failed
-// attempt still burns three or four slots on the early fights. The result was
-// that the rarest outcome in the game was the one most likely to land past the
-// cap and score nothing at all. It is not farmable the way easy volume is: the
-// boss wins roughly 96% of the time, and asking the server for tier 3 means
-// actually facing tier 3, so the only way to reach this branch is to beat it.
-//
-// The ceiling below is defence in depth rather than a limit anyone should meet.
-export const HOUSE_BOSS_WINS_COUNTED_PER_DAY = 10;
+
 
 // Applied from this UTC day onward. Days before it keep the rules they were
 // played under, so closed standings and anything already claimed stay fixed.
@@ -126,6 +138,11 @@ const pvpPointsKey = (day: string, addr: string) => `bounty:pvp-pts:${day}:${add
 // be reconstructed. Without it, switching to component scoring would wipe
 // whatever a player had already banked today.
 const carryOverKey = (day: string, addr: string) => `bounty:carryover:${day}:${addr}`;
+// When the player's total last went UP. Ties at the daily ceiling are decided
+// on this: whoever got there first ranks higher. Only written on an increase,
+// so playing on past the cap — which cannot raise the total — does not push a
+// player down the board for continuing to play.
+const reachedKey = (day: string, addr: string) => `bounty:reached:${day}:${addr}`;
 const pairCountKey = (day: string, addr: string, opponent: string) =>
   `bounty:pair:${day}:${addr}:${opponent}`;
 const paidKey = (day: string) => `bounty:paid:${day}`;
@@ -178,11 +195,11 @@ export type BountySource =
  * Returns whether the points actually counted, which is useful for ops
  * visibility into how often caps bite.
  */
-/** Sum of the best `HOUSE_WINS_COUNTED_PER_DAY` win values. */
-export function bestWinPointsTotal(winPoints: readonly number[]): number {
+/** Sum of the best win values counted on `day`. */
+export function bestWinPointsTotal(winPoints: readonly number[], day: string = bountyDayUTC()): number {
   return [...winPoints]
     .sort((a, b) => b - a)
-    .slice(0, HOUSE_WINS_COUNTED_PER_DAY)
+    .slice(0, bountyWinsPerDay(day))
     .reduce((sum, n) => sum + n, 0);
 }
 
@@ -202,13 +219,17 @@ async function recomputeDayTotal(day: string, addr: string): Promise<number> {
   ]);
   const total =
     (Number(carry) || 0) +
-    bestWinPointsTotal(Array.isArray(winPts) ? winPts : []) +
+    bestWinPointsTotal(Array.isArray(winPts) ? winPts : [], day) +
     (Number(bossPts) || 0) +
     (Number(lossPts) || 0) +
     (Number(pvpPts) || 0);
 
+  const previous = Number(await redis.zscore(pointsKey(day), addr).catch(() => null)) || 0;
   await redis.zadd(pointsKey(day), {}, { score: total, member: addr });
   await redis.expire(pointsKey(day), BOUNTY_TTL_SECONDS);
+  if (total > previous) {
+    await redis.set(reachedKey(day, addr), Date.now(), { ex: BOUNTY_TTL_SECONDS }).catch(() => {});
+  }
   return total;
 }
 
@@ -236,6 +257,16 @@ export async function recordBountyPoints(
     if (!address || !Number.isFinite(points) || points <= 0) return false;
     const addr = address.toLowerCase();
     if (isBountyExcluded(addr)) return false;
+
+    // Agent-operated wallets never score here. Checked at this choke point
+    // rather than at each caller so the PvP path is covered by the same rule —
+    // this function is the only place a match becomes prize money, and prizes
+    // go by rank, so one agent on the board costs a real player a tier.
+    //
+    // resolveAgentStatus refreshes the registry from the host when it has
+    // never seen the wallet, because the agents that never announce
+    // themselves to us are exactly the ones that would land here.
+    if (await resolveAgentStatus(addr)) return false;
 
     const day = bountyDayUTC();
 
@@ -267,13 +298,13 @@ export async function recordBountyPoints(
 
           const key = houseWinPtsKey(day, addr);
           const kept = (await redis.get<number[]>(key).catch(() => null)) ?? [];
-          const before = bestWinPointsTotal(kept);
+          const before = bestWinPointsTotal(kept, day);
           const next = [...kept, points]
             .sort((a, b) => b - a)
-            .slice(0, HOUSE_WINS_COUNTED_PER_DAY);
+            .slice(0, bountyWinsPerDay(day));
           await redis.set(key, next, { ex: BOUNTY_TTL_SECONDS });
           // Only false when the win could not beat any of the ten already held.
-          counted = bestWinPointsTotal(next) > before;
+          counted = bestWinPointsTotal(next, day) > before;
         }
       } else {
         // Track loss POINTS rather than loss count, so the ceiling holds even if
@@ -359,6 +390,13 @@ export async function getBountyStandings(
     rows.push({ address: String(raw[i]), points: Number(raw[i + 1]) || 0 });
   }
 
+  const reachedAt = await Promise.all(
+    rows.map((r) => redis.get<number>(reachedKey(day, r.address)).catch(() => null)),
+  );
+  const ordered = orderBountyRows(
+    rows.map((r, i) => ({ ...r, reachedAt: Number(reachedAt[i]) || 0 })),
+  );
+
   const names = (await redis.hgetall<Record<string, string>>(namesKey(day)).catch(() => null)) ?? {};
   const qualifierCount = await countBountyQualifiers(day);
   const share = bountyParticipationShareUsd(bountyParticipationRecipients(qualifierCount));
@@ -370,7 +408,7 @@ export async function getBountyStandings(
   // Rows are sorted by points descending, so everyone meeting the threshold is
   // a prefix of the list. That means a player below it can never sit above a
   // qualifier and block a prize slot — rank and prize rank are the same number.
-  return rows.map((row, index) => {
+  return ordered.map((row, index) => {
     const qualified = meetsBountyThreshold(row.points);
     const rank = index + 1;
     const prizeUsd = qualified && !paused ? bountyPrizeForRank(rank) : 0;
@@ -423,18 +461,69 @@ export async function getBountyPayouts(day: string = bountyDayUTC()): Promise<Bo
 export async function getPlayerBountyToday(
   address: string,
   day: string = bountyDayUTC(),
-): Promise<{ points: number; rank: number | null; qualified: boolean; paused: boolean; prizeUsd: number; participationUsd: number; totalUsd: number; winsUsed: number; winsAllowed: number }> {
+): Promise<{
+  points: number; rank: number | null; qualified: boolean; paused: boolean;
+  prizeUsd: number; participationUsd: number; totalUsd: number;
+  winsUsed: number; winsAllowed: number;
+  /** How many of the day's best-win slots are filled, 0..winsAllowed. */
+  slotsFilled: number;
+  /**
+   * The weakest win currently held, once every slot is full — a new win has to
+   * BEAT this to move the total at all. Null while slots remain, because
+   * anything still counts then.
+   *
+   * This is the number players keep asking about: with the slots full and every
+   * win worth the same, each new win ties instead of beating and the score sits
+   * still. Nothing on the board said so, so it read as the game being broken.
+   */
+  floorPoints: number | null;
+}> {
   const addr = address.toLowerCase();
   const paused = bountyPausedOn(day);
   const points = Number(await redis.zscore(pointsKey(day), addr).catch(() => null)) || 0;
   if (points <= 0) {
-    return { points: 0, rank: null, qualified: false, paused, prizeUsd: 0, participationUsd: 0, totalUsd: 0, winsUsed: 0, winsAllowed: HOUSE_WINS_COUNTED_PER_DAY };
+    return {
+      points: 0, rank: null, qualified: false, paused,
+      prizeUsd: 0, participationUsd: 0, totalUsd: 0,
+      winsUsed: 0, winsAllowed: bountyWinsPerDay(day),
+      slotsFilled: 0, floorPoints: null,
+    };
   }
-  // Rank = how many players are strictly ahead, plus one. Ties share a rank,
-  // which is fine for a progress indicator.
+  // Rank must match the board exactly, because this is the number the player is
+  // shown and the board is the number that gets paid.
+  //
+  // It used to be "players strictly ahead, plus one", which gives every tied
+  // player the same rank. With three players tied at the ceiling on a paying
+  // day, all three were told rank 1 and a $5 prize out of a $10 pool — two of
+  // them were going to be paid $3 and $2 having been shown $5.
+  //
+  // Only the tied group is read, so this stays cheap: everyone ahead is counted
+  // with ZCOUNT, and position within the tie comes from the same ordering the
+  // board uses.
   const winsUsed = Number(await redis.get<number>(houseWinsKey(day, addr)).catch(() => 0)) || 0;
+  const winSlots = (await redis.get<number[]>(houseWinPtsKey(day, addr)).catch(() => null)) ?? [];
+  const winsAllowed = bountyWinsPerDay(day);
+  const slotsFilled = Math.min(winSlots.length, winsAllowed);
+  const floorPoints = slotsFilled >= winsAllowed ? Math.min(...winSlots) : null;
   const ahead = await redis.zcount(pointsKey(day), points + 1, "+inf").catch(() => 0);
-  const rank = ahead + 1;
+  // Everyone on exactly this score occupies the slice straight after those
+  // ahead of it, so the tied group is reachable by index without a by-score
+  // query the redis wrapper does not expose.
+  const tieCount = await redis.zcount(pointsKey(day), points, points).catch(() => 1);
+  const tiedWith = tieCount > 1
+    ? await redis
+        .zrange<string>(pointsKey(day), ahead, ahead + tieCount - 1, { rev: true })
+        .catch(() => [addr])
+    : [addr];
+  const tiedRows = await Promise.all(
+    (tiedWith ?? [addr]).map(async (member) => ({
+      address: String(member),
+      points,
+      reachedAt: Number(await redis.get<number>(reachedKey(day, String(member))).catch(() => null)) || 0,
+    })),
+  );
+  const positionInTie = orderBountyRows(tiedRows).findIndex((r) => r.address === addr);
+  const rank = ahead + (positionInTie >= 0 ? positionInTie : 0) + 1;
   const qualified = meetsBountyThreshold(points);
   const share = qualified && !paused && rank > BOUNTY_TOP_N
     ? bountyParticipationShareUsd(bountyParticipationRecipients(await countBountyQualifiers(day)))
@@ -449,7 +538,9 @@ export async function getPlayerBountyToday(
     participationUsd: share,
     totalUsd: Math.round((prizeUsd + share) * 100) / 100,
     winsUsed,
-    winsAllowed: HOUSE_WINS_COUNTED_PER_DAY,
+    winsAllowed,
+    slotsFilled,
+    floorPoints,
   };
 }
 

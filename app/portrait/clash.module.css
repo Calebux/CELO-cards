@@ -1,0 +1,89 @@
+.cinematic { position: relative; width: 100%; min-height: 378px; isolation: isolate; }
+.clashLabel { text-align: center; font-size: 10px; font-weight: 800; letter-spacing: 3px; color: #b9e7f4; padding: 12px 0 0; }
+.scene { height: 290px; position: relative; perspective: 900px; overflow: hidden; }
+.flyingCard { position: absolute; width: 108px; height: 155px; top: calc(50% - 77px); left: calc(50% - 54px); border: 2px solid var(--card-glow); border-radius: 7px; background: #0a0f1c; box-shadow: 0 0 18px var(--card-glow), 0 12px 35px #000; transform-style: preserve-3d; will-change: transform, opacity; }
+.flyingCard img { width: 100%; height: 100%; object-fit: cover; border-radius: 4px; }
+.cardOwner { position: absolute; top: -20px; left: 0; right: 0; text-align: center; font-size: 8px; letter-spacing: 1.8px; font-weight: 800; color: #e6f5fb; text-shadow: 0 2px 4px #000; }
+.cardName { position: absolute; bottom: 0; inset-inline: 0; padding: 8px 3px; background: #050a15f5; border-top: 1px solid var(--card-glow); font-size: 9px; text-align: center; color: #fff; font-weight: 800; text-transform: uppercase; }
+.player { --from-x: -65px; --from-y: 85px; --tilt: -14deg; --exit-x: -100px; --exit-y: 90px; --draw-x: -64px; z-index: 3; }
+.opponent { --from-x: 65px; --from-y: -85px; --tilt: 14deg; --exit-x: 100px; --exit-y: -90px; --draw-x: 64px; z-index: 2; }
+.winner { animation: winnerFlight 2.4s cubic-bezier(.2,.7,.3,1) both; }
+.loser { animation: loserFlight 2.4s cubic-bezier(.2,.7,.3,1) both; }
+.draw { animation: drawFlight 2.4s cubic-bezier(.2,.7,.3,1) both; }
+.versus { position: absolute; top: 44%; left: 0; width: 100%; text-align: center; font-size: 40px; font-weight: 900; font-style: italic; color: #fff; text-shadow: 0 0 12px #56a4cb; animation: versus .85s both; z-index: 5; pointer-events: none; }
+.impact { position: absolute; width: 220px; height: 220px; top: calc(50% - 110px); left: calc(50% - 110px); background: radial-gradient(circle, #fff9 0%, #b9e7f440 16%, #56a4cb22 40%, transparent 65%); animation: impact .65s .75s both; z-index: 6; pointer-events: none; }
+.impactRing { position: absolute; width: 170px; height: 170px; top: calc(50% - 85px); left: calc(50% - 85px); border: 2px solid #b9e7f4; border-radius: 50%; box-shadow: 0 0 22px #56a4cb; animation: shockwave .8s .75s both; pointer-events: none; z-index: 5; }
+.rays { position: absolute; inset: 0; opacity: .28; background: repeating-conic-gradient(from 0deg at 50% 50%, transparent 0deg 12deg, #56a4cb44 12deg 13deg, transparent 13deg 30deg); mask-image: radial-gradient(transparent 15%, #000 65%, transparent 75%); animation: rays 2.4s both; }
+.spark { position: absolute; left: 50%; top: 50%; width: 4px; height: 18px; background: #b9e7f4; box-shadow: 0 0 8px #56a4cb; animation: spark .8s .8s both; z-index: 6; pointer-events: none; }
+.damage { position: absolute; inset-inline: 6px; bottom: 8px; display: flex; justify-content: space-between; animation: result .35s 1.8s both; }
+.damage span { font-size: 8px; font-weight: 700; letter-spacing: 1px; color: #b9e7f4; text-align: center; }
+.damage b { display: block; font-size: 26px; letter-spacing: -1px; text-shadow: 0 0 15px #56a4cb; }
+.damage span:last-child { color: #fbac4b; }
+.outcome { text-align: center; min-height: 88px; animation: result .35s 2.05s both; }
+.outcome strong { display: block; color: #b9e7f4; font-size: 16px; font-weight: 900; letter-spacing: 1px; text-shadow: 0 0 12px #56a4cb80; }
+.outcome > span { display: block; font-size: 11px; color: #f1f5f9; margin-top: 5px; }
+.outcome p { font-size: 11px; line-height: 1.5; color: #c4d3df; margin: 9px 4px 0; }
+.finished .winner { animation: none; transform: translate(0, -3px) scale(1.25); z-index: 4; }
+.finished .loser { animation: none; opacity: 0; transform: translate(var(--exit-x), var(--exit-y)) scale(.45); }
+.finished .draw { animation: none; transform: translate(var(--draw-x), 0) scale(.88); }
+.finished .outcome, .finished .damage { animation: none; opacity: 1; }
+.finished .impact, .finished .impactRing, .finished .spark, .finished .versus { display: none; }
+.finished .rays { animation: none; opacity: .18; }
+.reduced * { animation: none !important; transition: none !important; }
+@keyframes winnerFlight {
+  0% { transform: translate(calc(var(--from-x) * 1.4), calc(var(--from-y) * 2)) rotate(var(--tilt)) scale(.65); opacity: 0; }
+  18%, 28% { transform: translate(var(--from-x), var(--from-y)) rotate(var(--tilt)) scale(.9); opacity: 1; }
+  38% { transform: translate(0, 0) rotate(0) scale(.96); }
+  43% { transform: translate(-5px, 3px) rotate(-3deg) scale(.95); }
+  48% { transform: translate(5px, -3px) rotate(3deg) scale(1); }
+  57% { transform: translate(0, 0) rotate(0) scale(1); }
+  82%, 100% { transform: translate(0, -3px) rotate(0) scale(1.25); opacity: 1; }
+}
+@keyframes loserFlight {
+  0% { transform: translate(calc(var(--from-x) * 1.4), calc(var(--from-y) * 2)) rotate(var(--tilt)) scale(.65); opacity: 0; }
+  18%, 28% { transform: translate(var(--from-x), var(--from-y)) rotate(var(--tilt)) scale(.9); opacity: 1; }
+  38%, 44% { transform: translate(0, 0) rotate(0) scale(.96); opacity: 1; }
+  60% { opacity: .6; filter: grayscale(1); }
+  80%, 100% { transform: translate(var(--exit-x), var(--exit-y)) rotate(calc(var(--tilt) * 3)) scale(.45); opacity: 0; filter: grayscale(1); }
+}
+@keyframes drawFlight {
+  0% { transform: translate(var(--from-x), calc(var(--from-y) * 2)) rotate(var(--tilt)); opacity: 0; }
+  25% { transform: translate(var(--from-x), var(--from-y)) rotate(var(--tilt)) scale(.9); opacity: 1; }
+  38% { transform: translate(0, 0) scale(.9); }
+  80%, 100% { transform: translate(var(--draw-x), 0) scale(.88); opacity: 1; }
+}
+@keyframes versus { 0%, 70% { opacity: 1; transform: scale(.8); } 100% { opacity: 0; transform: scale(1.6); } }
+@keyframes shockwave { from { transform: scale(.1); opacity: .7; } to { transform: scale(2); opacity: 0; } }
+@keyframes impact { 0% { transform: scale(.2); opacity: 0; } 35% { transform: scale(1); opacity: .85; } 100% { transform: scale(1.8); opacity: 0; } }
+@keyframes spark { from { transform: rotate(var(--angle)) translateY(0); opacity: .8; } to { transform: rotate(var(--angle)) translateY(-155px) scale(.2); opacity: 0; } }
+@keyframes rays { 0%, 30% { opacity: 0; } 45% { opacity: .6; } 100% { opacity: .18; } }
+@keyframes result { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .cinematic * { animation: none !important; transition: none !important; } }
+@media (max-height: 740px) {
+  .cinematic { min-height: 304px; }
+  .scene { height: 218px; }
+  .flyingCard { width: 90px; height: 130px; left: calc(50% - 45px); top: calc(50% - 65px); }
+  .player { --from-y: 50px; --from-x: -56px; }
+  .opponent { --from-y: -50px; --from-x: 56px; }
+  .clashLabel { font-size: 8px; padding-top: 7px; }
+  .outcome strong { font-size: 13px; }
+  .outcome p { font-size: 10px; margin-top: 6px; }
+  .damage b { font-size: 21px; }
+}
+@media (max-height: 620px) {
+  .cinematic { min-height: 230px; }
+  .scene { height: 164px; }
+  .flyingCard { width: 72px; height: 103px; left: calc(50% - 36px); top: calc(50% - 51px); }
+  .cardOwner { top: -14px; font-size: 6px; }
+  .cardName { font-size: 7px; padding-block: 6px; }
+  .player { --from-y: 30px; --from-x: -48px; }
+  .opponent { --from-y: -30px; --from-x: 48px; }
+  .clashLabel { font-size: 7px; padding-top: 4px; }
+  .outcome { min-height: 56px; }
+  .outcome strong { font-size: 11px; }
+  .outcome > span { font-size: 9px; margin-top: 3px; }
+  .outcome p { font-size: 9px; line-height: 1.35; margin-top: 4px; }
+  .damage { bottom: 2px; }
+  .damage b { font-size: 18px; }
+  .damage span { font-size: 7px; }
+}

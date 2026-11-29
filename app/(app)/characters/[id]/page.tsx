@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../../lib/playerFetch";
+
 import { useRef } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { CHARACTERS } from "../../../lib/gameData";
@@ -57,7 +59,8 @@ export default function CharacterDetailPage() {
 
   return (
     <div style={{ width: "100vw", height: "100vh", overflow: "hidden", position: "fixed", backgroundColor: "#050505", fontFamily: "var(--font-space-grotesk), sans-serif" }}>
-      <div ref={wrapRef} style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
+      <div ref={wrapRef}
+        data-ao-frame="" style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
 
         {/* Background: character art blurred */}
         <img
@@ -234,7 +237,7 @@ export default function CharacterDetailPage() {
                           payload,
                         })
                       : undefined;
-                    await fetch(`/api/match/${matchId}`, {
+                    await playerFetch(`/api/match/${matchId}`, {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({ role: playerRole, characterId: char.id, playerName, address: playerAddress, matchAuth }),

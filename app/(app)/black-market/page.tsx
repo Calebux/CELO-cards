@@ -15,7 +15,7 @@ import {
 } from "wagmi";
 import { celo } from "wagmi/chains";
 import { GDOLLAR_CONTRACT, GDOLLAR_ABI, GDOLLAR_COLOR } from "../../lib/gooddollar";
-import { parseUnits } from "viem";
+import { cardCeloAmount as ptsToOnchain, cardStableAmount as ptsToStable, cardGdollarAmount as ptsToGdollar, registerPremiumPurchase } from "../../lib/cardPurchase";
 import { getMiniPayAddress, getMiniPayConnector, getMiniPayWriteOverrides, isMiniPay, sendMiniPayNativeTransaction } from "../../lib/minipay";
 import { getCardForgeProgress, getCardMasterySnapshot } from "../../lib/cardMastery";
 import { useAttunementSync } from "../../lib/useSignatureCardSync";
@@ -42,16 +42,6 @@ const USDT_ABI = [
 // Price: pts / 1000 = CELO (e.g. 10000pts→10 CELO)
 // USDT price: ~0.08 USDT per CELO
 // G$ price: USD equivalent (1 G$ ≈ $0.001, so USDT price × 1000 = G$ price)
-function ptsToOnchain(pts: number) {
-  return parseUnits((pts / 1000).toFixed(6), 18);
-}
-function ptsToStable(pts: number, decimals: number) {
-  return parseUnits((pts / 1000 * 0.08).toFixed(6), decimals);
-}
-function ptsToGdollar(pts: number) {
-  // G$ equivalent of the USD price: (pts/1000 * 0.08) * 1000 = pts * 0.08
-  return parseUnits((pts * 0.08).toFixed(6), 18);
-}
 function ptsDisplay(pts: number, currency: PremiumPaymentCurrency) {
   const celo = pts / 1000;
   const usd = celo * 0.08;
@@ -66,33 +56,6 @@ function ptsDisplay(pts: number, currency: PremiumPaymentCurrency) {
 
 type BuyCurrency = PremiumPaymentCurrency;
 type MarketView = "premium" | "forge";
-
-async function registerPremiumPurchase(payload: {
-  address: `0x${string}`;
-  playerName: string | null;
-  cardId: string;
-  currency: BuyCurrency;
-  pricePoints: number;
-  txHash: string;
-}) {
-  let lastError = "Payment verification failed.";
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const res = await fetch("/api/black-market/purchase", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string; pending?: boolean };
-    if (res.ok && data.ok) return;
-    lastError = data.error ?? lastError;
-    if (data.pending || res.status === 402 || res.status === 404) {
-      await new Promise((resolve) => setTimeout(resolve, 1800));
-      continue;
-    }
-    throw new Error(lastError);
-  }
-  throw new Error(lastError);
-}
 
 export default function BlackMarket() {
   const isMp = useMiniPayMode();
@@ -259,7 +222,8 @@ export default function BlackMarket() {
 
   return (
     <div style={{ width: "100vw", height: "100vh", overflow: "hidden", position: "fixed", backgroundColor: "#020202", fontFamily: "var(--font-space-grotesk), sans-serif" }}>
-      <div ref={wrapRef} style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
+      <div ref={wrapRef}
+        data-ao-frame="" style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
 
         {/* Background */}
         <MiniPayImage

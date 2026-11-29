@@ -5,21 +5,20 @@ import { getMiniPayAddress, getMiniPayConnector, getMiniPayWriteOverrides, isMin
 import { useAccount, useConnect, usePublicClient, useSendTransaction, useSwitchChain, useWriteContract } from "wagmi";
 import { celo } from "wagmi/chains";
 import { formatUnits, parseEther, parseUnits } from "viem";
-import { GDOLLAR_CONTRACT, GDOLLAR_ABI } from "../lib/gooddollar";
 import { TREASURY_ADDRESS, TREASURY_MINIPAY_ADDRESS, USDT_CONTRACT } from "../lib/cusd";
 import { SEASON_PASS_CONTRACT, SEASON_PASS_ABI } from "../lib/seasonPassContract";
-import { GDOLLAR_SEASON_PASS_CONTRACT, GDOLLAR_SEASON_PASS_ABI } from "../lib/gdollarSeasonPassContract";
 import { DESIGN_W, DESIGN_H } from "../lib/designConstants";
 import { getInitialMiniPayMode, getPremiumPaymentOptions, MINIPAY_DEPOSIT_DEEPLINK, MINIPAY_STABLECOIN_EXPLAINER, type PremiumPaymentCurrency, useMiniPayMode } from "../lib/premiumPayments";
 import { isUserRejectedTx, TX_CANCELLED_MESSAGE } from "../lib/txErrors";
 import { getStablecoin, isMiniPayStableKey, useMiniPayStablecoin } from "../lib/stablecoins";
 import { useRouter } from "next/navigation";
 import { VerifyButton, useIsVerified } from "./VerifyButton";
+import portraitStyles from "./seasonPassPortrait.module.css";
+import { activePassPurchases, checkPassStorage, clearPassReceipt, confirmPassReceipt, readPassReceipt, savePassReceipt, type SeasonPassReceipt } from "../lib/seasonPassReceipt";
 
 const TREASURY = TREASURY_ADDRESS;
 const TREASURY_MINIPAY = TREASURY_MINIPAY_ADDRESS;
 const CONTRACT_ACTIVE = SEASON_PASS_CONTRACT !== "0x0000000000000000000000000000000000000000";
-const GDOLLAR_CONTRACT_ACTIVE = GDOLLAR_SEASON_PASS_CONTRACT !== "0x0000000000000000000000000000000000000000";
 const MOBILE_MODAL_W = 900;
 const MOBILE_MODAL_H = 620;
 const USDT_ABI = [
@@ -39,8 +38,8 @@ const PLANS = [
     priceWeiCelo: parseEther("0.5"),
     priceGdollar: "100",
     priceWeiGdollar: parseUnits("100", 18),
-    priceUsdt: "0.04",
-    priceWeiUsdt: parseUnits("0.04", 6),
+    priceUsdt: "0.50",
+    priceWeiUsdt: parseUnits("0.50", 6),
     tagline: "Try it out",
     color: "#56a4cb",
   },
@@ -52,8 +51,8 @@ const PLANS = [
     priceWeiCelo: parseEther("1.5"),
     priceGdollar: "200",
     priceWeiGdollar: parseUnits("200", 18),
-    priceUsdt: "0.13",
-    priceWeiUsdt: parseUnits("0.13", 6),
+    priceUsdt: "1.50",
+    priceWeiUsdt: parseUnits("1.50", 6),
     tagline: "Most popular",
     color: "#fbbf24",
     highlight: true,
@@ -66,9 +65,9 @@ const PLANS = [
     priceWeiCelo: parseEther("3.5"),
     priceGdollar: "7000",
     priceWeiGdollar: parseUnits("7000", 18),
-    priceUsdt: "0.30",
-    priceWeiUsdt: parseUnits("0.30", 6),
-    tagline: "Best value",
+    priceUsdt: "3.50",
+    priceWeiUsdt: parseUnits("3.50", 6),
+    tagline: "Longest access",
     color: "#4ade80",
   },
 ] as const;
@@ -76,17 +75,10 @@ const PLANS = [
 type PlanId = (typeof PLANS)[number]["id"];
 type Step = "checking" | "idle" | "waiting-tx" | "confirming" | "registering" | "done" | "error" | "low-balance";
 
-// On-chain price getters per plan — the G$ registry owner can adjust prices,
-// so the contract is the pricing authority, not the PLANS config (H-04).
-const GDOLLAR_PRICE_GETTER = {
-  weekly: "weeklyPrice",
-  monthly: "monthlyPrice",
-  season: "seasonPrice",
-} as const;
-
 type Props = {
   onClose: () => void;
   onActivated?: () => void;
+  portrait?: boolean;
 };
 
 async function fetchSeasonPass(address: string) {
@@ -96,12 +88,26 @@ async function fetchSeasonPass(address: string) {
   return res.json() as Promise<{ active: boolean; expiry: number | null; plan: string | null }>;
 }
 
-export function SeasonPassModal({ onClose, onActivated }: Props) {
+export function SeasonPassModal(props: Props) {
+  const { address } = useAccount();
+  return <SeasonPassCheckout key={address?.toLowerCase() ?? "guest"} {...props} />;
+}
+
+function SeasonPassCheckout({ onClose, onActivated, portrait = false }: Props) {
   const { address, isConnected, chainId } = useAccount();
   const isMp = useMiniPayMode();
   const router = useRouter();
-  const isVerifiedForClaim = useIsVerified();
+  const isVerifiedForClaim = useIsVerified(!isMp);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const purchaseInFlight = useRef(false);
+  const lifecycle = useRef<AbortController | null>(null);
+  const [pendingReceipt, setPendingReceipt] = useState<SeasonPassReceipt | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    lifecycle.current = controller;
+    return () => controller.abort();
+  }, []);
   const [isMobileModal, setIsMobileModal] = useState(false);
   const activeAddressRef = useRef<`0x${string}` | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<PlanId>("monthly");
@@ -118,24 +124,21 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
   // for display before the read resolves (H-04).
   const [gdollarPrices, setGdollarPrices] = useState<Partial<Record<PlanId, bigint>>>({});
   useEffect(() => {
-    if (!GDOLLAR_CONTRACT_ACTIVE || !publicClient) return;
+    // Never read the GoodDollar registry inside the MiniPay Mini App. G$ is not
+    // a payment option there, so these three reads bought nothing and were a
+    // live G$ contract call on every open — the functionality MiniPay asked to
+    // have removed, happening invisibly.
+    if (!publicClient || isMp) return;
     let cancelled = false;
     void (async () => {
       try {
-        const [weekly, monthly, season] = await Promise.all(
-          ([GDOLLAR_PRICE_GETTER.weekly, GDOLLAR_PRICE_GETTER.monthly, GDOLLAR_PRICE_GETTER.season] as const).map((fn) =>
-            publicClient.readContract({
-              address: GDOLLAR_SEASON_PASS_CONTRACT,
-              abi: GDOLLAR_SEASON_PASS_ABI,
-              functionName: fn,
-            })
-          )
-        );
-        if (!cancelled) setGdollarPrices({ weekly, monthly, season });
+        const { readGdollarPrices } = await import("../lib/seasonPassGdollar");
+        const prices = await readGdollarPrices(publicClient);
+        if (!cancelled) setGdollarPrices(prices);
       } catch { /* show configured prices until the read succeeds */ }
     })();
     return () => { cancelled = true; };
-  }, [publicClient]);
+  }, [publicClient, isMp]);
   const gdollarPriceWeiFor = useCallback(
     (planId: PlanId): bigint => gdollarPrices[planId] ?? PLANS.find((p) => p.id === planId)!.priceWeiGdollar,
     [gdollarPrices]
@@ -173,6 +176,7 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
   }, []);
 
   useLayoutEffect(() => {
+    if (portrait) return;
     const useMobileFrame = isMp || isMobileModal;
     if (!useMobileFrame) return;
     const scale = () => {
@@ -208,18 +212,48 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
       viewport?.removeEventListener("resize", scale);
       viewport?.removeEventListener("scroll", scale);
     };
-  }, [isMobileModal, isMp]);
+  }, [isMobileModal, isMp, portrait]);
+
+  useEffect(() => {
+    if (!portrait) return;
+    const previous = document.activeElement as HTMLElement | null;
+    // A directly opened checkout mounts with the page. Let the page's heading
+    // focus effect finish first so keyboard focus remains inside the dialog.
+    const frame = requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLButtonElement>('button')?.focus());
+    return () => { cancelAnimationFrame(frame); previous?.focus(); };
+  }, [portrait]);
+
+  useEffect(() => {
+    if (["idle", "error", "done", "low-balance"].includes(step)) purchaseInFlight.current = false;
+  }, [step]);
 
   // Check for an existing active pass when the modal opens
   useEffect(() => {
+    let cancelled = false;
     if (!address) {
       setExpiry(null);
       setExistingPlan(null);
       setStep("idle");
       return;
     }
+    try {
+      const receipt = readPassReceipt(address);
+      if (receipt) {
+        setPendingReceipt(receipt);
+        setSelectedPlan(receipt.plan);
+        setCurrency(receipt.currency);
+        manualCurrencyRef.current = true;
+        setStep("idle");
+        return;
+      }
+    } catch (error) {
+      setErrMsg(error instanceof Error ? error.message : "Couldn't read your saved payment.");
+      setStep("error");
+      return;
+    }
     fetchSeasonPass(address)
       .then(data => {
+        if (cancelled) return;
         if (data.active && data.expiry) {
           setExpiry(data.expiry);
           setExistingPlan(data.plan);
@@ -228,7 +262,8 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
           setStep("idle");
         }
       })
-      .catch(() => setStep("idle"));
+      .catch(() => { if (!cancelled) setStep("idle"); });
+    return () => { cancelled = true; };
   }, [address]);
 
   const { sendTransactionAsync } = useSendTransaction();
@@ -238,7 +273,7 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
   const availableCurrencies = getPremiumPaymentOptions(isMp, stable.preferred.key);
 
   const plan = PLANS.find((p) => p.id === selectedPlan)!;
-  const useMobileFrame = isMp || isMobileModal;
+  const useMobileFrame = !portrait && (isMp || isMobileModal);
   const modalWidth = useMobileFrame ? 540 : 620;
   const touchButtonHeight = isMp ? 48 : undefined;
   const touchButtonPadding = isMp ? "0 18px" : undefined;
@@ -280,46 +315,55 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
     return activeAddress;
   }, [address, chainId, connectAsync, isConnected, switchChainAsync]);
 
-  const pollAndRegister = useCallback(async (hash: `0x${string}`, activeAddress: `0x${string}`) => {
+  const pollAndRegister = useCallback(async (receipt: SeasonPassReceipt, signal: AbortSignal) => {
     setStep("confirming");
-    let attempts = 0;
-    const poll = setInterval(async () => {
-      attempts++;
-      if (attempts > 60) {
-        clearInterval(poll);
-        setErrMsg("Transaction confirmation timed out. Contact support.");
-        setStep("error");
-        return;
-      }
-      try {
-        const res = await fetch(`/api/season-pass`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ address: activeAddress, txHash: hash, plan: selectedPlan, currency }),
-        });
-        if (res.ok) {
-          const data = await res.json() as { success: boolean; expiry: number };
-          clearInterval(poll);
-          setExpiry(data.expiry);
-          setStep("done");
-          // Don't call onActivated here — show the animation first.
-          // onActivated is called when user dismisses the done screen.
-        } else if (res.status !== 404) {
-          const errData = await res.json().catch(() => ({})) as { error?: string };
-          clearInterval(poll);
-          setErrMsg(errData.error || "Activation failed. Try again.");
-          setStep("error");
-        }
-      } catch { /* keep polling on network error */ }
-    }, 3000);
-  }, [selectedPlan, currency]);
+    const confirmedExpiry = await confirmPassReceipt(receipt, signal);
+    signal.throwIfAborted();
+    clearPassReceipt(receipt);
+    setPendingReceipt(null);
+    setExpiry(confirmedExpiry);
+    setStep("done");
+  }, []);
 
   const handlePurchase = useCallback(async () => {
+    if (purchaseInFlight.current) return;
+    if (!address) return;
+    const owner = address.toLowerCase();
+    if (activePassPurchases.has(owner)) {
+      setErrMsg("A pass payment is already in progress. Finish the wallet request, then retry here.");
+      setStep("error");
+      return;
+    }
+    const signal = lifecycle.current!.signal;
+    activePassPurchases.add(owner);
+    purchaseInFlight.current = true;
     setStep("waiting-tx");
     setErrMsg("");
     try {
+      const saved = readPassReceipt(address);
+      if (saved) {
+        setPendingReceipt(saved);
+        setSelectedPlan(saved.plan);
+        setCurrency(saved.currency);
+        await pollAndRegister(saved, signal);
+        return;
+      }
+      checkPassStorage(address);
+      if (portrait) {
+        const readiness = await fetch("/api/black-market/purchase?checkout=1", { cache: "no-store" });
+        if (!readiness.ok || !(await readiness.json()).ready) throw new Error("Pass purchases are currently unavailable. Please try again later.");
+      }
       const activeAddress = await ensureWalletReady();
+      signal.throwIfAborted();
+      if (activeAddress.toLowerCase() !== owner) throw new Error("Your wallet changed. Reopen checkout.");
       activeAddressRef.current = activeAddress;
+      const submitted = async (hash: `0x${string}`) => {
+        const receipt: SeasonPassReceipt = { address: activeAddress, txHash: hash, plan: selectedPlan, currency };
+        setPendingReceipt(receipt);
+        try { savePassReceipt(receipt); }
+        catch { throw new Error(`Payment sent. Keep this page open and save receipt ${hash}. Retry confirmation; do not pay again.`); }
+        await pollAndRegister(receipt, signal);
+      };
       if (isMiniPayStableKey(currency)) {
         // Stablecoins (USDT/USDC/USDm): same USD price, token-specific decimals
         const coin = getStablecoin(currency);
@@ -332,48 +376,24 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
               chainId: celo.id,
               ...getMiniPayWriteOverrides(),
             });
-        void pollAndRegister(hash, activeAddress);
-      } else if (currency === "gdollar" && GDOLLAR_CONTRACT_ACTIVE) {
-        // Route through GDollarSeasonPassRegistry — approve then buySeasonPass,
-        // tx is FROM buyer's wallet so it's attributable on-chain.
-        // Read the authoritative price at purchase time and approve exactly
-        // that amount — fail closed rather than approving a stale config
-        // price the owner may have changed (H-04).
-        if (!publicClient) throw new Error("Network unavailable. Try again.");
-        const livePrice = await publicClient.readContract({
-          address: GDOLLAR_SEASON_PASS_CONTRACT,
-          abi: GDOLLAR_SEASON_PASS_ABI,
-          functionName: GDOLLAR_PRICE_GETTER[selectedPlan],
-        });
-        setGdollarPrices((prev) => ({ ...prev, [selectedPlan]: livePrice }));
-        await writeContractAsync({
-          address: GDOLLAR_CONTRACT,
-          abi: GDOLLAR_ABI,
-          functionName: "approve",
-          args: [GDOLLAR_SEASON_PASS_CONTRACT, livePrice],
-          account: activeAddress,
-          chainId: celo.id,
-        });
-        const hash = await writeContractAsync({
-          address: GDOLLAR_SEASON_PASS_CONTRACT,
-          abi: GDOLLAR_SEASON_PASS_ABI,
-          functionName: "buySeasonPass",
-          args: [selectedPlan],
-          account: activeAddress,
-          chainId: celo.id,
-        });
-        void pollAndRegister(hash, activeAddress);
+        await submitted(hash);
       } else if (currency === "gdollar") {
-        // Fallback: direct transfer to treasury (no contract deployed/active)
-        const hash = await writeContractAsync({
-          address: GDOLLAR_CONTRACT,
-          abi: GDOLLAR_ABI,
-          functionName: "transfer",
-          args: [TREASURY, plan.priceWeiGdollar],
+        // G$ lives in its own chunk so MiniPay never downloads it — see
+        // lib/seasonPassGdollar.ts. Crediting stays here, single-copy.
+        if (!publicClient) throw new Error("Network unavailable. Try again.");
+        const { purchaseWithGdollar } = await import("../lib/seasonPassGdollar");
+        const hash = await purchaseWithGdollar({
+          client: publicClient,
+          writeContractAsync: writeContractAsync as never,
           account: activeAddress,
           chainId: celo.id,
+          planId: selectedPlan,
+          fallbackPriceWei: plan.priceWeiGdollar,
+          treasury: TREASURY,
+          signal,
+          onPrice: (id, price) => setGdollarPrices((prev) => ({ ...prev, [id]: price })),
         });
-        void pollAndRegister(hash, activeAddress);
+        await submitted(hash);
       } else if (CONTRACT_ACTIVE) {
         // Route through SeasonPassRegistry contract — tx is FROM buyer's wallet
         const hash = await writeContractAsync({
@@ -385,7 +405,7 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
           account: activeAddress,
           chainId: celo.id,
         });
-        void pollAndRegister(hash, activeAddress);
+        await submitted(hash);
       } else {
         // Fallback: direct transfer to treasury
         const hash = isMiniPay()
@@ -403,9 +423,10 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
               account: activeAddress,
               chainId: celo.id,
             });
-        void pollAndRegister(hash, activeAddress);
+        await submitted(hash);
       }
     } catch (err) {
+      if (signal.aborted) return;
       if (isUserRejectedTx(err)) {
         setErrMsg(TX_CANCELLED_MESSAGE);
         setStep("error");
@@ -421,12 +442,8 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
           const addr = activeAddressRef.current;
           if (addr && publicClient && !isMiniPayStableKey(currency)) {
             if (currency === "gdollar") {
-              const bal = await publicClient.readContract({
-                address: GDOLLAR_CONTRACT,
-                abi: GDOLLAR_ABI,
-                functionName: "balanceOf",
-                args: [addr],
-              });
+              const { readGdollarBalance } = await import("../lib/seasonPassGdollar");
+              const bal = await readGdollarBalance(publicClient, addr);
               gasShortfall = bal >= gdollarPriceWeiFor(plan.id);
             } else {
               const bal = await publicClient.getBalance({ address: addr });
@@ -437,21 +454,34 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
         setLowBalanceGas(gasShortfall);
         setStep("low-balance");
       } else {
-        setErrMsg(msg.slice(0, 120));
+        setErrMsg(msg);
         setStep("error");
       }
+    } finally {
+      activePassPurchases.delete(owner);
+      purchaseInFlight.current = false;
     }
-  }, [currency, ensureWalletReady, gdollarPriceWeiFor, isMp, plan, pollAndRegister, publicClient, selectedPlan, sendTransactionAsync, writeContractAsync]);
+  }, [address, currency, ensureWalletReady, gdollarPriceWeiFor, isMp, plan, pollAndRegister, portrait, publicClient, selectedPlan, sendTransactionAsync, writeContractAsync]);
 
   const expiryDate = expiry ? new Date(expiry).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : null;
 
   return (
-    <div style={{
+    <div ref={dialogRef} className={portrait ? portraitStyles.overlay : undefined} role="dialog" aria-modal="true" aria-label="Season Pass checkout"
+      onKeyDown={event => {
+        if (!portrait) return;
+        if (event.key === "Escape") { event.stopPropagation(); onClose(); }
+        if (event.key !== "Tab") return;
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), [tabindex="0"]')).filter(el => el.getClientRects().length);
+        const first = controls[0], last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }} style={{
       position: "fixed", inset: 0, zIndex: 9999,
       backgroundColor: "rgba(0,0,0,0.85)", backdropFilter: "blur(8px)",
       overflow: "hidden",
     }}>
-      <div ref={wrapRef} style={useMobileFrame ? {
+      <div ref={wrapRef} className={portrait ? portraitStyles.frame : undefined}
+        data-ao-frame="" style={useMobileFrame ? {
         width: MOBILE_MODAL_W, height: MOBILE_MODAL_H, position: "absolute", top: 0, left: 0,
         transformOrigin: "top left",
         transform: "var(--ao-tr)",
@@ -460,7 +490,7 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
         width: "100%", height: "100%",
         display: "flex", alignItems: "center", justifyContent: "center",
       }}>
-      <div style={{
+      <div className={portrait ? portraitStyles.panel : undefined} style={{
         width: modalWidth, maxWidth: useMobileFrame ? "none" : "calc(100vw - 28px)", borderRadius: 14,
         backgroundColor: "#080e1a",
         border: "1.5px solid rgba(86,164,203,0.3)",
@@ -478,10 +508,10 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
               ⚡ SEASON PASS
             </div>
             <div style={{ fontSize: 18, fontWeight: 800, color: "#fff", letterSpacing: 0.5 }}>
-              Play Ranked. No Fees.
+              {portrait ? "Keep your place in the arena." : "Play Ranked. No Fees."}
             </div>
           </div>
-          <button onClick={onClose} style={{ background: "none", border: "none", color: "rgba(185,231,244,0.4)", cursor: "pointer", fontSize: 20, padding: isMp ? 0 : "8px 10px", width: isMp ? 48 : undefined, height: isMp ? 48 : undefined, minWidth: isMp ? 48 : 40, minHeight: isMp ? 48 : 40, display: "flex", alignItems: "center", justifyContent: "center" }}>✕</button>
+          <button aria-label="Close Season Pass checkout" onClick={onClose} style={{ background: "none", border: "none", color: "rgba(185,231,244,0.4)", cursor: "pointer", fontSize: 20, padding: isMp ? 0 : "8px 10px", width: isMp ? 48 : undefined, height: isMp ? 48 : undefined, minWidth: isMp ? 48 : 40, minHeight: isMp ? 48 : 40, display: "flex", alignItems: "center", justifyContent: "center" }}>✕</button>
         </div>
 
         {step === "checking" ? (
@@ -657,13 +687,15 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
           </div>
         ) : (
           <>
+            <div className={portrait ? portraitStyles.checkoutBody : undefined}>
             {/* Currency toggle */}
-            <div style={{ padding: "16px 24px 0", display: "flex", gap: 8 }}>
+            <div className={portrait ? portraitStyles.currencies : undefined} style={{ padding: "16px 24px 0", display: "flex", gap: 8 }}>
               {availableCurrencies.map((c) => {
                 const isActive = currency === c.key;
                 return (
                 <button
                   key={c.key}
+                  disabled={!!pendingReceipt || step === "waiting-tx" || step === "confirming"}
                   onClick={() => { manualCurrencyRef.current = true; setCurrency(c.key); }}
                   style={{
                     flex: 1, padding: isMp ? "0 8px" : "8px", minHeight: isMp ? 42 : undefined, borderRadius: 7, cursor: "pointer", fontFamily: "inherit",
@@ -679,26 +711,28 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
                 );
               })}
             </div>
-            {!isMp && (
+            {!isMp && !portrait && (
               <div style={{ padding: "10px 24px 0", fontSize: 11, lineHeight: 1.45, color: "rgba(148,163,184,0.92)" }}>
                 Web season passes support <span style={{ color: "#56a4cb", fontWeight: 700 }}>CELO</span> or <span style={{ color: "#00C58E", fontWeight: 700 }}>G$</span>.
               </div>
             )}
-            {isMp && (
+            {isMp && !portrait && (
               <div style={{ padding: "10px 24px 0", fontSize: 11, lineHeight: 1.45, color: "rgba(148,163,184,0.92)" }}>
                 {MINIPAY_STABLECOIN_EXPLAINER}
               </div>
             )}
 
             {/* Plan selector */}
-            <div style={{ padding: "16px 24px 0" }}>
+            <div className={portrait ? portraitStyles.planSection : undefined} style={{ padding: "16px 24px 0" }}>
               <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: 2, color: "rgba(185,231,244,0.4)", textTransform: "uppercase", marginBottom: 12 }}>
                 Choose Your Pass
               </div>
-              <div style={{ display: "flex", gap: 10 }}>
+              <div className={portrait ? portraitStyles.plans : undefined} style={{ display: "flex", gap: 10 }}>
                 {PLANS.map((p) => (
                   <button
                     key={p.id}
+                    aria-pressed={selectedPlan === p.id}
+                    disabled={!!pendingReceipt || step === "waiting-tx" || step === "confirming"}
                     onClick={() => setSelectedPlan(p.id)}
                     style={{
                       flex: 1, padding: isMp ? "14px 8px" : "14px 10px", minHeight: isMp ? 86 : undefined, borderRadius: 8, cursor: "pointer",
@@ -711,7 +745,7 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
                     }}
                   >
                     {"highlight" in p && p.highlight && (
-                      <div style={{
+                      <div className={portrait ? portraitStyles.popular : undefined} style={{
                         position: "absolute", top: -10, left: "50%", transform: "translateX(-50%)",
                         backgroundColor: p.color, borderRadius: 20, padding: "2px 10px",
                         fontSize: 9, fontWeight: 800, letterSpacing: 1, color: "#050510",
@@ -720,13 +754,13 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
                         POPULAR
                       </div>
                     )}
-                    <div style={{ fontSize: 20, fontWeight: 800, color: p.color, marginBottom: 2 }}>
+                    <div className={portrait ? portraitStyles.price : undefined} style={{ fontSize: 20, fontWeight: 800, color: p.color, marginBottom: 2 }}>
                       {currency === "gdollar" ? `${gdollarPriceLabelFor(p.id)} G$` : isMiniPayStableKey(currency) ? `$${p.priceUsdt} ${getStablecoin(currency).symbol}` : `${p.priceCelo} CELO`}
                     </div>
-                    <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 1.5, color: selectedPlan === p.id ? p.color : "rgba(185,231,244,0.4)", textTransform: "uppercase" }}>
+                    <div className={portrait ? portraitStyles.duration : undefined} style={{ fontSize: 9, fontWeight: 700, letterSpacing: 1.5, color: selectedPlan === p.id ? p.color : "rgba(185,231,244,0.4)", textTransform: "uppercase" }}>
                       {p.days} DAYS
                     </div>
-                    <div style={{ fontSize: 9, color: "rgba(185,231,244,0.35)", marginTop: 4 }}>
+                    <div className={portrait ? portraitStyles.tagline : undefined} style={{ fontSize: 9, color: "rgba(185,231,244,0.35)", marginTop: 4 }}>
                       {p.tagline}
                     </div>
                   </button>
@@ -735,11 +769,11 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
             </div>
 
             {/* Perks */}
-            <div style={{ padding: "16px 24px 20px" }}>
+            <div className={portrait ? portraitStyles.perks : undefined} style={{ padding: "16px 24px 20px" }}>
               <div style={{ padding: "12px 16px", borderRadius: 8, backgroundColor: "rgba(86,164,203,0.05)", border: "1px solid rgba(86,164,203,0.1)" }}>
                 {[
                   "Unlimited ranked matches — no per-match fee",
-                  "Zero RPC friction — one tx, play all season",
+                  "Unlimited VS House matches while your pass is active",
                   "Leaderboard eligible for all ranked rewards",
                 ].map((perk) => (
                   <div key={perk} style={{ display: "flex", alignItems: "center", gap: 10, paddingBottom: 8, marginBottom: 8, borderBottom: "1px solid rgba(86,164,203,0.07)" }}>
@@ -754,9 +788,13 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
               </div>
             </div>
 
+            </div>
+
+            {/* CTA stays outside the scrolling portrait content. */}
+            <div className={portrait ? portraitStyles.paymentFooter : undefined} style={{ padding: "0 24px 24px" }}>
             {/* Error */}
             {step === "error" && (
-              <div style={{ margin: "0 24px 12px", padding: "10px 14px", borderRadius: 6, backgroundColor: "rgba(248,113,113,0.08)", border: "1px solid rgba(248,113,113,0.3)", fontSize: 12, color: "#f87171" }}>
+              <div role="alert" style={{ margin: "0 0 12px", padding: "10px 14px", borderRadius: 6, backgroundColor: "rgba(248,113,113,0.08)", border: "1px solid rgba(248,113,113,0.3)", fontSize: 12, color: "#f87171" }}>
                 {errMsg || "Something went wrong. Try again."}
                 <div style={{ marginTop: 6 }}>
                   <a href="https://t.me/actionorder" target="_blank" rel="noopener noreferrer" style={{ color: "#56a4cb", fontSize: 11, textDecoration: "none" }}>
@@ -765,9 +803,7 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
                 </div>
               </div>
             )}
-
-            {/* CTA */}
-            <div style={{ padding: "0 24px 24px" }}>
+              {pendingReceipt && <p role="status" style={{ color: "#b9e7f4", fontSize: 12, lineHeight: 1.6, marginBottom: 12 }}>Payment submitted. Retry confirmation to activate this pass. This checks your existing payment and does not charge you again.</p>}
               <button
                 disabled={!address || step === "waiting-tx" || step === "confirming" || step === "registering"}
                 onClick={handlePurchase}
@@ -786,7 +822,7 @@ export function SeasonPassModal({ onClose, onActivated }: Props) {
                 {step === "waiting-tx" && <span style={{ animation: "ko-dot-pulse 1s ease-in-out infinite" }}>●</span>}
                 {step === "confirming" && <span style={{ animation: "ko-dot-pulse 1s ease-in-out infinite" }}>●</span>}
                 {step === "idle" || step === "error"
-                  ? `Pay ${currency === "gdollar" ? `${gdollarPriceLabelFor(plan.id)} G$` : isMiniPayStableKey(currency) ? `$${plan.priceUsdt} ${getStablecoin(currency).symbol}` : `${plan.priceCelo} CELO`} → Activate ${plan.days}d Pass`
+                  ? pendingReceipt ? "Retry confirmation" : `Pay ${currency === "gdollar" ? `${gdollarPriceLabelFor(plan.id)} G$` : isMiniPayStableKey(currency) ? `$${plan.priceUsdt} ${getStablecoin(currency).symbol}` : `${plan.priceCelo} CELO`} → Activate ${plan.days}d Pass`
                   : step === "waiting-tx"
                   ? "Confirm in wallet…"
                   : "Confirming on-chain…"}

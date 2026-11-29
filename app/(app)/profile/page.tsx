@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -15,6 +17,7 @@ import { useAttunementSync } from "../../lib/useSignatureCardSync";
 import { DESIGN_W, DESIGN_H } from "../../lib/designConstants";
 import { addressToCode } from "../../lib/referral";
 import { useMiniPayMode } from "../../lib/premiumPayments";
+import { isMiniPay } from "../../lib/minipayRuntime";
 import { useMobileViewportMode } from "../../lib/mobile";
 import { useTradeCardSync } from "../../lib/useTradeCardSync";
 
@@ -96,11 +99,36 @@ export default function ProfilePage() {
   const [streakMsg, setStreakMsg] = useState<string | null>(null);
   const [passInfo, setPassInfo] = useState<{ active: boolean; expiry: number | null; plan: string | null } | null>(null);
   const [showSeasonPassModal, setShowSeasonPassModal] = useState(false);
-  const [referralData, setReferralData] = useState<{ code: string; referredBy: string | null; referrals: string[]; totalBonusEarned: number } | null>(null);
+  const [referralData, setReferralData] = useState<{ code: string; link?: string; referredBy: string | null; referrals: string[]; totalBonusEarned: number } | null>(null);
   const [referralInput, setReferralInput] = useState("");
   const [referralSubmitting, setReferralSubmitting] = useState(false);
   const [referralMsg, setReferralMsg] = useState<string | null>(null);
   const [referralCopied, setReferralCopied] = useState(false);
+  const referralShareUrl = referralData?.link
+    ?? (address ? `${typeof window !== "undefined" ? window.location.origin : ""}/?ref=${referralData?.code ?? addressToCode(address)}` : "");
+  const canShareReferral = typeof navigator !== "undefined" && typeof navigator.share === "function";
+  const copyReferral = useCallback(async () => {
+    if (!referralShareUrl) return;
+    try {
+      await navigator.clipboard?.writeText(referralShareUrl);
+    } catch {
+      // Confirm anyway — the link is on screen to select by hand.
+    }
+    setReferralCopied(true);
+    setTimeout(() => setReferralCopied(false), 2000);
+  }, [referralShareUrl]);
+
+  const shareReferral = useCallback(async () => {
+    if (!referralShareUrl) return;
+    // The share sheet puts the link straight into WhatsApp or Telegram, which
+    // is where referrals actually get sent. Dismissing it is a choice, not a
+    // failure — Copy sits next to it for anyone who wants the text instead.
+    try {
+      await navigator.share({ title: "Action Order", text: "Play Action Order with me", url: referralShareUrl });
+    } catch (e) {
+      if ((e as Error)?.name !== "AbortError") await copyReferral();
+    }
+  }, [referralShareUrl, copyReferral]);
   const [mintedCardIds, setMintedCardIds] = useState<Set<string>>(new Set());
   const [mintingCardId, setMintingCardId] = useState<string | null>(null);
   const [previewCardId, setPreviewCardId] = useState<string | null>(null);
@@ -108,7 +136,22 @@ export default function ProfilePage() {
   const highestMasteryTier = getHighestMasteryTier(cardPerformance);
   const masteredCardCount = getMasteredCardCount(cardPerformance);
   const isProfileCompact = isMp || isCompactPhone;
-  const showReferralAndStreaks = !isProfileCompact;
+  const showStreaks = !isProfileCompact;
+
+  /**
+   * Referrals are shown on phones, and hidden only in MiniPay.
+   *
+   * They used to share a flag with streaks and vanish on any compact layout,
+   * which had it exactly backwards: a referral link shared on WhatsApp opens in
+   * mobile web, so a phone is precisely where someone needs to find their code.
+   * Hiding it there meant the people the programme is aimed at could not take
+   * part — which is how it was found, from a player complaining.
+   *
+   * MiniPay stays excluded on purpose: players arrive through its dapp store
+   * rather than a shared link, and the code is the first 8 characters of the
+   * wallet address, which the MiniPay review rules do not allow on screen.
+   */
+  const showReferrals = !isMp;
 
   useEffect(() => {
     if (!address) {
@@ -143,10 +186,10 @@ export default function ProfilePage() {
     setNameSaving(true);
     setNameError("");
     try {
-      const res = await fetch("/api/username", {
+      const res = await playerFetch("/api/username", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address, username: name }),
+        body: JSON.stringify({ address, username: name, minipay: isMiniPay() }),
       });
       const data = await res.json() as { ok?: boolean; username?: string; error?: string };
       if (!res.ok) {
@@ -164,19 +207,19 @@ export default function ProfilePage() {
 
   // Fetch streak on load
   useEffect(() => {
-    if (!address || !showReferralAndStreaks) return;
+    if (!address || !showStreaks) return;
     fetch(`/api/streak?address=${address.toLowerCase()}`)
       .then(r => r.ok ? r.json() as Promise<{ count: number; longestStreak: number }> : null)
       .then(data => { if (data) setStreak(data); })
       .catch(() => {});
-  }, [address, showReferralAndStreaks]);
+  }, [address, showStreaks]);
 
   const checkInStreak = useCallback(async () => {
     if (!address || streakChecking) return;
     setStreakChecking(true);
     setStreakMsg(null);
     try {
-      const res = await fetch("/api/streak", {
+      const res = await playerFetch("/api/streak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ address }),
@@ -197,12 +240,12 @@ export default function ProfilePage() {
 
   // Fetch referral data on load
   useEffect(() => {
-    if (!address || !showReferralAndStreaks) return;
+    if (!address || !showReferrals) return;
     fetch(`/api/referral?address=${address.toLowerCase()}`)
-      .then(r => r.ok ? r.json() as Promise<{ code: string; referredBy: string | null; referrals: string[]; totalBonusEarned: number }> : null)
+      .then(r => r.ok ? r.json() as Promise<{ code: string; link?: string; referredBy: string | null; referrals: string[]; totalBonusEarned: number }> : null)
       .then(data => { if (data) setReferralData(data); })
       .catch(() => {});
-  }, [address, showReferralAndStreaks]);
+  }, [address, showReferrals]);
 
   const submitReferral = useCallback(async () => {
     if (!address || referralSubmitting || !referralInput.trim()) return;
@@ -247,7 +290,7 @@ export default function ProfilePage() {
     setMintingCardId(cardId);
     const stats = cardPerformance[cardId] ?? null;
     try {
-      const res = await fetch("/api/nft/mint", {
+      const res = await playerFetch("/api/nft/mint", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ address, cardId, stats }),
@@ -345,7 +388,8 @@ export default function ProfilePage() {
 
   return (
     <div style={{ width: "100vw", height: "100vh", overflow: "hidden", position: "fixed", backgroundColor: "#000", fontFamily: "var(--font-space-grotesk), sans-serif" }}>
-      <div ref={wrapRef} style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
+      <div ref={wrapRef}
+        data-ao-frame="" style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
 
         {/* Background */}
         <MiniPayImage src={BG_IMAGE} alt="" minipayWidth={1280} minipayQuality={54} priority style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", pointerEvents: "none" }} />
@@ -425,6 +469,7 @@ export default function ProfilePage() {
 
             {/* G$ UBI Claim — hidden in MiniPay (USDT-only env) */}
             {!isMp && <ClaimGDollar />}
+            {!isMp && <button onClick={() => window.location.assign("/support")} style={{ width: "100%", marginTop: 12, padding: "14px 10px", background: "#102337", border: "1px solid #56a4cb70", color: "#b9e7f4", fontSize: 12, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>SUPPORT ACTION ORDER · VOTE ↗</button>}
 
             {/* Withdraw — web only. A Web3Auth wallet has no seed phrase to
                 import elsewhere, so without this a player's balance is stuck in
@@ -491,7 +536,7 @@ export default function ProfilePage() {
             )}
 
             {/* Daily Streak */}
-            {address && showReferralAndStreaks && (
+            {address && showStreaks && (
               <div style={{
                 backgroundColor: "rgba(15,23,42,0.55)",
                 border: streak && streak.count >= 3 ? "1px solid rgba(249,115,22,0.35)" : "1px solid rgba(255,255,255,0.06)",
@@ -732,7 +777,7 @@ export default function ProfilePage() {
                 { label: "Streak",      value: winStreak > 0 ? `🔥 ${winStreak}` : winStreak, color: winStreak >= 3 ? "#f97316" : "#94a3b8" },
                 { label: "Best Streak", value: maxWinStreak,   color: maxWinStreak >= 5 ? "#fbbf24" : "#94a3b8" },
                 { label: "Pts Earned",  value: displayPoints > 0 ? `+${displayPoints.toLocaleString()}` : "—", color: "#fbbf24" },
-              ].filter(({ label }) => showReferralAndStreaks || (label !== "Streak" && label !== "Best Streak")).map(({ label, value, color }) => (
+              ].filter(({ label }) => showStreaks || (label !== "Streak" && label !== "Best Streak")).map(({ label, value, color }) => (
                 <div key={label} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: isProfileCompact ? "10px 0" : "6px 0", borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
                   <span style={{ fontSize: isProfileCompact ? 13 : 10, color: "#6b7280", fontWeight: 500 }}>{label}</span>
                   <span style={{ fontSize: isProfileCompact ? 18 : 12, fontWeight: 700, color }}>{value}</span>
@@ -741,41 +786,39 @@ export default function ProfilePage() {
             </div>
 
             {/* Referral */}
-            {address && showReferralAndStreaks && (
+            {address && showReferrals && (
               <div style={{
                 backgroundColor: "rgba(15,23,42,0.55)",
                 border: "1px solid rgba(86,164,203,0.25)",
                 borderRadius: 8, padding: "14px 16px",
               }}>
                 <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2, color: "#56a4cb", textTransform: "uppercase", marginBottom: 8 }}>🔗 Referrals</div>
-                {/* Your referral code */}
+                {/* Your referral link. The code alone used to be the whole
+                    share — an 8-character string someone had to retype on a
+                    phone, which is where the old flow lost people. */}
                 <div style={{ marginBottom: 10 }}>
-                  <div style={{ fontSize: 9, color: "#6b7280", marginBottom: 4 }}>Your referral code</div>
+                  <div style={{ fontSize: 9, color: "#6b7280", marginBottom: 4 }}>Your referral link</div>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <div style={{ flex: 1, background: "rgba(86,164,203,0.08)", border: "1px solid rgba(86,164,203,0.2)", borderRadius: 4, padding: "5px 8px", fontSize: 11, fontWeight: 700, color: "#b9e7f4", letterSpacing: 2, fontFamily: "monospace" }}>
-                      {referralData?.code ?? addressToCode(address)}
+                    <div style={{ flex: 1, background: "rgba(86,164,203,0.08)", border: "1px solid rgba(86,164,203,0.2)", borderRadius: 4, padding: "5px 8px", fontSize: 10, fontWeight: 600, color: "#b9e7f4", fontFamily: "monospace", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {referralShareUrl}
                     </div>
                     <button
-                      onClick={() => {
-                        const code = referralData?.code ?? addressToCode(address);
-                        if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-                          setReferralCopied(true);
-                          setTimeout(() => setReferralCopied(false), 2000);
-                          return;
-                        }
-
-                        void navigator.clipboard.writeText(code).then(() => {
-                          setReferralCopied(true);
-                          setTimeout(() => setReferralCopied(false), 2000);
-                        }).catch(() => {});
-                      }}
-                      style={{ padding: "5px 10px", borderRadius: 4, cursor: "pointer", background: "rgba(86,164,203,0.1)", border: "1px solid rgba(86,164,203,0.3)", fontSize: 9, fontWeight: 700, color: "#56a4cb", fontFamily: "inherit" }}
+                      onClick={() => void copyReferral()}
+                      style={{ padding: "5px 10px", borderRadius: 4, cursor: "pointer", background: "rgba(86,164,203,0.1)", border: "1px solid rgba(86,164,203,0.3)", fontSize: 9, fontWeight: 700, color: "#56a4cb", fontFamily: "inherit", whiteSpace: "nowrap" }}
                     >
                       {referralCopied ? "Copied!" : "Copy"}
                     </button>
+                    {canShareReferral && (
+                      <button
+                        onClick={() => void shareReferral()}
+                        style={{ padding: "5px 10px", borderRadius: 4, cursor: "pointer", background: "rgba(74,222,128,0.12)", border: "1px solid rgba(74,222,128,0.35)", fontSize: 9, fontWeight: 700, color: "#4ade80", fontFamily: "inherit", whiteSpace: "nowrap" }}
+                      >
+                        Share
+                      </button>
+                    )}
                   </div>
                   <div style={{ fontSize: 8, color: "#475569", marginTop: 3 }}>
-                    Earn +100 pts for each friend who joins using your code
+                    Earn +100 pts for each friend who joins through your link · code {referralData?.code ?? addressToCode(address)}
                   </div>
                 </div>
                 {/* Stats row */}

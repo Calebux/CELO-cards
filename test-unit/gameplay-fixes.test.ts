@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolveRound, type RoundOptions } from "../app/lib/combatEngine";
 import { CHARACTERS, type Card } from "../app/lib/gameData";
-import { withMatchLock } from "../app/lib/matchLock";
 import {
   slotBindingViolation,
   MATCH_ACTION_TYPED_DOMAIN,
@@ -24,13 +23,16 @@ import {
   BOUNTY_MIN_POINTS_TO_WIN,
   BOUNTY_PARTICIPATION_POOL_USD,
   BOUNTY_POOL_USD,
+  BOUNTY_CAMPAIGNS,
   BOUNTY_PAUSED_FROM_DAY,
   BOUNTY_PRIZE_SPLIT_USD,
-  BOUNTY_RESUMES_ON_DAY,
   BOUNTY_TOP_N,
   bountyDayUTC,
+  bountyCampaignFor,
   bountyIsFinalPayingDay,
   bountyPausedOn,
+  lastPayingDayAtOrBefore,
+  nextBountyPayingDay,
   bountyPrizeForRank,
   isBountyDayClosed,
   isBountyExcluded,
@@ -40,6 +42,7 @@ import {
   bestWinPointsTotal,
   HOUSE_LOSS_POINTS_PER_DAY,
   HOUSE_WINS_COUNTED_PER_DAY,
+  bountyWinsPerDay,
   meetsBountyThreshold,
   usdToGdollar,
 } from "../app/lib/bounty";
@@ -69,7 +72,6 @@ function withRandom<T>(v: number, fn: () => T): T {
   Math.random = () => v;
   try { return fn(); } finally { Math.random = origRandom; }
 }
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ── M-05: Kaira's guaranteed crit must cap at 2×, not stack to 4× ─────────────
 test("M-05: guaranteed_crit does not stack with a random crit (caps at 2x)", () => {
@@ -117,51 +119,8 @@ test("M-05: priority_surge wins the clash on priority, adds no bonus knock", () 
   assert.equal(r.slots[0].playerKnock, 3);
 });
 
-// ── H-09: per-match lock enforces mutual exclusion — critical sections of
-// concurrent writers to the SAME match never overlap ─────────────────────────
-test("H-09: concurrent writers to one match never run at the same time", async () => {
-  const matchId = `test-lock-${Date.now()}`;
-  let active = 0;
-  let maxActive = 0;
-  const work = async () => {
-    active++;
-    maxActive = Math.max(maxActive, active);
-    await sleep(400);
-    active--;
-    return "OK";
-  };
-  const onBusy = () => "BUSY";
-
-  await Promise.all([
-    withMatchLock(matchId, work, onBusy),
-    withMatchLock(matchId, work, onBusy),
-    withMatchLock(matchId, work, onBusy),
-  ]);
-
-  // If the lock held, only one critical section ever ran at once.
-  assert.equal(maxActive, 1);
-});
-
-// Sanity: two DIFFERENT matches are independent and may run concurrently.
-test("H-09: different matches are not blocked by each other", async () => {
-  let active = 0;
-  let maxActive = 0;
-  const work = async () => {
-    active++;
-    maxActive = Math.max(maxActive, active);
-    await sleep(400);
-    active--;
-    return "OK";
-  };
-  const onBusy = () => "BUSY";
-
-  await Promise.all([
-    withMatchLock(`test-lock-a-${Date.now()}`, work, onBusy),
-    withMatchLock(`test-lock-b-${Date.now()}`, work, onBusy),
-  ]);
-
-  assert.equal(maxActive, 2); // independent locks → real concurrency
-});
+// Redis lock integration tests live in test-security/security.test.cjs,
+// which starts an isolated database instead of loading production credentials.
 
 // ── C-01: immutable role binding — a slot's wallet can't be reassigned ────────
 test("C-01: wager slot bound to one wallet rejects a different wallet", () => {
@@ -370,22 +329,21 @@ test("resume: with no sign-in in progress it still polls through a transient fal
 
 // ── Bounty caps: bound farming without punishing weak players ────────────────
 test("bounty: the daily allowance is spent by wins, not by losing", () => {
-  // Counting losses against it meant a 22%-win-rate player burned all ten slots
-  // on defeats worth 10 points each and could never reach the 500 threshold —
-  // the bounty locked out exactly the players it exists to attract.
-  assert.equal(HOUSE_WINS_COUNTED_PER_DAY, 10);
+  // Counting losses against it meant a 22%-win-rate player burned every slot on
+  // defeats worth 10 points each before their better wins had a chance to count.
+  //
+  // The size of the allowance moves per campaign — it is tuned against the
+  // points threshold, see "VS House volume alone" below — so what is asserted
+  // here is that an allowance exists at all, not its current value.
+  assert.ok(HOUSE_WINS_COUNTED_PER_DAY > 0);
 
-  // A struggling player can still get there: defeats never eat their win slots,
-  // and loss points top up alongside. Asserted as a property rather than a
-  // fixed number, so tuning the threshold cannot silently make the bounty
-  // unwinnable — raising it to 1500 would need 10 of the 10 available wins.
-  const winsNeeded = Math.ceil((BOUNTY_MIN_POINTS_TO_WIN - HOUSE_LOSS_POINTS_PER_DAY) / 150);
-  assert.ok(
-    winsNeeded <= HOUSE_WINS_COUNTED_PER_DAY,
-    `threshold needs ${winsNeeded} moderate wins but only ${HOUSE_WINS_COUNTED_PER_DAY} count per day`,
-  );
-  // And it should leave headroom rather than demanding a perfect day.
-  assert.ok(winsNeeded <= HOUSE_WINS_COUNTED_PER_DAY - 2, "threshold leaves no margin for a bad round");
+  // Losses are capped separately, so they can top up a real day without burning
+  // the win allowance or becoming the main way to farm points.
+  assert.equal(HOUSE_LOSS_POINTS_PER_DAY, 100);
+
+  // And that cap has to stay small beside a day of wins — 50 is the weakest win
+  // in the game (Easy, not flawless) — or losing on purpose becomes efficient.
+  assert.ok(HOUSE_LOSS_POINTS_PER_DAY < HOUSE_WINS_COUNTED_PER_DAY * 50);
 });
 
 test("bounty: losing on purpose cannot be farmed", () => {
@@ -397,7 +355,7 @@ test("bounty: losing on purpose cannot be farmed", () => {
 
   // And the whole day is bounded: max wins at the best rate, plus the loss cap.
   const maxHouse = HOUSE_WINS_COUNTED_PER_DAY * 300 + HOUSE_LOSS_POINTS_PER_DAY; // 300 = hard + flawless
-  assert.equal(maxHouse, 3100);
+  assert.equal(maxHouse, 7600);
 });
 
 // ── VS House difficulty: the player gets the tier they picked ────────────────
@@ -415,7 +373,7 @@ test("house: winning does not silently promote a player to Hard", () => {
   }
 });
 
-test("house: an Easy-only day cannot reach the bounty threshold", () => {
+test("house: VS House volume alone cannot reach the campaign threshold", () => {
   // Easy is practice. The best possible Easy day is ten flawless wins plus the
   // whole loss allowance, and that must still fall short of qualifying —
   // otherwise the tier with the highest win rate is also the cheapest route to
@@ -427,34 +385,56 @@ test("house: an Easy-only day cannot reach the bounty threshold", () => {
     `a flawless Easy day scores ${perfectEasyDay}, which qualifies at ${BOUNTY_MIN_POINTS_TO_WIN}`,
   );
 
-  // Moderate remains a real route in, so the bounty is not Hard-only.
-  const bestModerateDay =
-    houseMatchPoints({ won: true, flawless: true, rewardDifficulty: 1 }) * HOUSE_WINS_COUNTED_PER_DAY;
-  assert.ok(bestModerateDay > BOUNTY_MIN_POINTS_TO_WIN);
+  // The campaign asks for 5,000 points a day, and the win allowance is what
+  // decides whether that is a hard target or an impossible one. A day of Hard
+  // wins at the typical rate must be able to reach it — otherwise the only
+  // route is beating the House Boss six to eight times in a day, which at a ~5%
+  // boss win rate is not a target, it is a lottery nobody wins.
+  const typicalHardDay =
+    houseMatchPoints({ won: true, flawless: false, rewardDifficulty: 2 }) * HOUSE_WINS_COUNTED_PER_DAY;
+  assert.ok(
+    typicalHardDay >= BOUNTY_MIN_POINTS_TO_WIN,
+    `${HOUSE_WINS_COUNTED_PER_DAY} typical Hard wins score ${typicalHardDay}, short of the ${BOUNTY_MIN_POINTS_TO_WIN} threshold — raise BOUNTY_WINS_PER_DAY or lower the threshold`,
+  );
 });
 
-test("bounty: the BEST ten wins score, not the first ten", () => {
-  // Ten Easy wins then four Hard wins. Counting the first ten scored 1300 and
+test("bounty: the BEST wins score, not the first ones", () => {
+  // The allowance is dated — 25 before 2026-09-04, 30 from it — so every case
+  // here names the day it is scoring. Letting it default to "today" made this
+  // test change its own answer when the calendar rolled over.
+  const DAY_25 = "2026-09-03";
+  const DAY_30 = "2026-09-04";
+  const cap = HOUSE_WINS_COUNTED_PER_DAY;
+  assert.equal(bountyWinsPerDay(DAY_25), cap, "DAY_25 must be a pre-raise day");
+
+  // A full allowance of Easy wins, then four Hard ones. Counting the FIRST `cap`
   // threw the Hard wins away, so a player who warmed up on Easy and then moved
-  // up was punished for improving. The best ten must displace the weak ones.
-  const easyThenHard = [100, 150, 150, 150, 150, 100, 100, 150, 150, 100, 200, 200, 200, 300];
-  assert.equal(bestWinPointsTotal(easyThenHard), 300 + 200 + 200 + 200 + 150 * 6);
+  // up was punished for improving. The best must displace the weakest.
+  const easyThenHard = [...new Array(cap).fill(100), 200, 200, 200, 300];
+  assert.equal(bestWinPointsTotal(easyThenHard, DAY_25), 300 + 200 * 3 + 100 * (cap - 4));
 
   // Order must not matter — the same day's matches score the same however they
   // are played.
   const shuffled = [...easyThenHard].reverse();
-  assert.equal(bestWinPointsTotal(shuffled), bestWinPointsTotal(easyThenHard));
+  assert.equal(bestWinPointsTotal(shuffled, DAY_25), bestWinPointsTotal(easyThenHard, DAY_25));
 
-  // Under ten wins, everything counts.
-  assert.equal(bestWinPointsTotal([200, 100, 150]), 450);
-  assert.equal(bestWinPointsTotal([]), 0);
+  // Under the allowance, everything counts.
+  assert.equal(bestWinPointsTotal([200, 100, 150], DAY_25), 450);
+  assert.equal(bestWinPointsTotal([], DAY_25), 0);
 
-  // Never more than ten, however much is played.
-  assert.equal(bestWinPointsTotal(new Array(50).fill(300)), 3000);
+  // Never more than the allowance, however much is played.
+  assert.equal(bestWinPointsTotal(new Array(cap * 5).fill(300), DAY_25), cap * 300);
+
+  // The raised allowance counts more of the same day's wins, and nothing else
+  // about the rule changes.
+  const raised = bountyWinsPerDay(DAY_30);
+  assert.ok(raised > cap);
+  assert.equal(bestWinPointsTotal(easyThenHard, DAY_30), 300 + 200 * 3 + 100 * (easyThenHard.length - 4));
+  assert.equal(bestWinPointsTotal(new Array(raised * 5).fill(300), DAY_30), raised * 300);
 });
 
 test("bounty: House Boss wins are exempt from the daily win allowance", () => {
-  // A run is five fights and each spends a win slot, so ten wins is two runs.
+  // A run is five fights and each spends a win slot, so the allowance is runs.
   // The boss is fights 4 and 5, so a clear reliably lands past the cap — which
   // is how a genuine House Boss win scored zero points.
   assert.equal(bossWinIsUncapped(3, "2026-08-09"), true);
@@ -529,31 +509,69 @@ test("house: harder difficulty pays strictly more, and losing is unaffected", ()
   }
 });
 
-// ── Bounty pause: the window is closed, and it never moves backwards ─────────
-test("bounty pause: paused days pay nothing, earlier days keep their prize", () => {
+// ── Bounty campaigns: windows are append-only, and never move backwards ─────
+test("bounty campaigns: paused days pay nothing, earlier days keep their prize", () => {
   const dayBefore = bountyDayUTC(Date.parse(`${BOUNTY_PAUSED_FROM_DAY}T00:00:00Z`) - 24 * 60 * 60 * 1000);
 
-  // The whole point of a window rather than a boolean: a day played before the
-  // pause was played for money and must stay claimable forever.
+  // The whole point of dated windows rather than a boolean: a day played before
+  // the pause was played for money and must stay claimable forever.
   assert.equal(bountyPausedOn(dayBefore), false);
   assert.equal(bountyPausedOn("2026-01-01"), false);
-  // The first paused day, and everything after it while the window is open.
+  // The first paused day, and every day after it outside a campaign.
   assert.equal(bountyPausedOn(BOUNTY_PAUSED_FROM_DAY), true);
 
-  if (BOUNTY_RESUMES_ON_DAY) {
-    // Once a resume day is set, it and everything after it pays again, and the
-    // days inside the window stay unpaid rather than becoming claimable at once.
-    assert.equal(bountyPausedOn(BOUNTY_RESUMES_ON_DAY), false);
-    assert.ok(BOUNTY_RESUMES_ON_DAY > BOUNTY_PAUSED_FROM_DAY);
-    const lastPaused = bountyDayUTC(Date.parse(`${BOUNTY_RESUMES_ON_DAY}T00:00:00Z`) - 24 * 60 * 60 * 1000);
-    assert.equal(bountyPausedOn(lastPaused), true);
-  } else {
-    // Open-ended pause: no future day pays.
-    assert.equal(bountyPausedOn("2099-01-01"), true);
+  let previousUntil = BOUNTY_PAUSED_FROM_DAY;
+  for (const campaign of BOUNTY_CAMPAIGNS) {
+    // Ordered and non-overlapping — an overlap would make bountyCampaignFor
+    // ambiguous about which campaign's terms a day was played under.
+    assert.ok(campaign.from >= previousUntil, `${campaign.from} overlaps the previous campaign`);
+    assert.ok(campaign.until > campaign.from, `${campaign.from} campaign is empty`);
+    previousUntil = campaign.until;
+
+    // Every day inside pays; the boundary day after it does not.
+    assert.equal(bountyPausedOn(campaign.from), false);
+    assert.equal(bountyPausedOn(campaign.until), true);
+    const finalDay = bountyDayUTC(Date.parse(`${campaign.until}T00:00:00Z`) - 24 * 60 * 60 * 1000);
+    assert.equal(bountyPausedOn(finalDay), false);
+    assert.equal(bountyCampaignFor(finalDay), campaign);
+    // And the day before it started stayed unpaid, rather than the new window
+    // retroactively paying out the gap.
+    const dayBeforeStart = bountyDayUTC(Date.parse(`${campaign.from}T00:00:00Z`) - 24 * 60 * 60 * 1000);
+    if (dayBeforeStart >= BOUNTY_PAUSED_FROM_DAY) {
+      assert.equal(bountyPausedOn(dayBeforeStart), bountyCampaignFor(dayBeforeStart) === null);
+    }
+  }
+
+  // Beyond the last scheduled campaign nothing pays until a window is appended.
+  assert.equal(bountyPausedOn("2099-01-01"), true);
+  assert.equal(nextBountyPayingDay("2099-01-01"), null);
+});
+
+test("bounty campaigns: a new campaign never unpays a closed one", () => {
+  // The regression this file exists to catch. The August run paid 08-18..08-27;
+  // opening a September window must leave every one of those days paying, which
+  // a single moving window could not do.
+  for (const day of ["2026-08-18", "2026-08-22", "2026-08-27"]) {
+    assert.equal(bountyPausedOn(day), false, `${day} must still be a paying day`);
+  }
+  // And the gap between campaigns stays unpaid in both directions.
+  for (const day of ["2026-08-28", "2026-09-01"]) {
+    assert.equal(bountyPausedOn(day), true, `${day} must not pay`);
   }
 });
 
-test("bounty pause: the final paying day is the one before the window", () => {
+test("bounty campaigns: the claim UI walks back to the last day that paid", () => {
+  // A pause must not strand an unclaimed prize: the claim screen keeps pointing
+  // at the most recent paying day for as long as the pause lasts.
+  assert.equal(lastPayingDayAtOrBefore("2026-08-15"), "2026-08-12");
+  assert.equal(lastPayingDayAtOrBefore("2026-09-01"), "2026-08-27");
+  assert.equal(lastPayingDayAtOrBefore("2026-08-20"), "2026-08-20");
+  // Between campaigns it names the next one; inside one, today already pays.
+  assert.equal(nextBountyPayingDay("2026-08-30"), "2026-09-02");
+  assert.equal(nextBountyPayingDay("2026-09-03"), "2026-09-03");
+});
+
+test("bounty campaigns: the final paying day is the one before a pause", () => {
   // Drives the "last paying day" warning, so players are told before the prize
   // stops rather than finding out from an empty prize column.
   const dayBefore = bountyDayUTC(Date.parse(`${BOUNTY_PAUSED_FROM_DAY}T00:00:00Z`) - 24 * 60 * 60 * 1000);
@@ -561,6 +579,13 @@ test("bounty pause: the final paying day is the one before the window", () => {
   // Not the paused day itself, and not any ordinary paying day before it.
   assert.equal(bountyIsFinalPayingDay(BOUNTY_PAUSED_FROM_DAY), false);
   assert.equal(bountyIsFinalPayingDay(bountyDayUTC(Date.parse(`${dayBefore}T00:00:00Z`) - 24 * 60 * 60 * 1000)), false);
+  for (const campaign of BOUNTY_CAMPAIGNS) {
+    const finalDay = bountyDayUTC(Date.parse(`${campaign.until}T00:00:00Z`) - 24 * 60 * 60 * 1000);
+    assert.equal(bountyIsFinalPayingDay(finalDay), true);
+    if (bountyDayUTC(Date.parse(`${campaign.from}T00:00:00Z`)) !== finalDay) {
+      assert.equal(bountyIsFinalPayingDay(campaign.from), false);
+    }
+  }
 });
 
 // ── Bounty claim timing: nothing is payable until the day has closed ─────────
@@ -625,7 +650,7 @@ test("bounty claim: one day can never pay out more than both pools", () => {
   // Backstop independent of anything read from Redis — the ceiling the claim
   // endpoint checks every payout against.
   const ceiling = usdToGdollar(BOUNTY_POOL_USD + BOUNTY_PARTICIPATION_POOL_USD);
-  assert.equal(ceiling, usdToGdollar(14));
+  assert.equal(ceiling, usdToGdollar(10));
   // A single first-place prize must sit well inside it.
   assert.ok(usdToGdollar(BOUNTY_PRIZE_SPLIT_USD[0]) < ceiling);
   // And the full podium plus the participation pool must exactly reach it.
@@ -672,12 +697,14 @@ test("bounty: a player below the daily threshold wins nothing", () => {
   // can clear it.
   assert.ok(BOUNTY_MIN_POINTS_TO_WIN > 300);
 
-  // And it must stay reachable inside the daily cap, or the bounty is
-  // unwinnable by design: ten counted wins is the most anyone can score.
+  // The threshold must stay UNDER the daily ceiling, or the prize cannot be won
+  // at all. This is the guard on the pair: the campaign sets the bar, the win
+  // allowance sets the ceiling, and moving either without the other silently
+  // turns the bounty into a promise that never pays.
   const ceilingPerDay = HOUSE_WINS_COUNTED_PER_DAY * 300 + HOUSE_LOSS_POINTS_PER_DAY;
   assert.ok(
-    BOUNTY_MIN_POINTS_TO_WIN < ceilingPerDay / 2,
-    "threshold should need well under a perfect day",
+    BOUNTY_MIN_POINTS_TO_WIN < ceilingPerDay,
+    `threshold ${BOUNTY_MIN_POINTS_TO_WIN} is at or above the ${ceilingPerDay} daily ceiling — nobody could qualify`,
   );
 });
 
@@ -704,7 +731,7 @@ test("bounty: the participation pool is capped no matter how many qualify", () =
     assert.ok(share * n <= BOUNTY_PARTICIPATION_POOL_USD, `pool overspent at ${n} recipients`);
     assert.ok(share >= 0);
   }
-  assert.equal(bountyParticipationShareUsd(4), 1);
+  assert.equal(bountyParticipationShareUsd(4), 0);
   assert.equal(bountyParticipationShareUsd(0), 0); // nobody eligible → nothing paid
 });
 

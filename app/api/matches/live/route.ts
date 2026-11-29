@@ -54,7 +54,7 @@ export async function GET(req: Request) {
       );
 
       for (const { id, match } of results) {
-        if (!match || match.joiner.charId || !isJoinWindowOpen(match)) {
+        if (!match || match.privateRoom || match.joiner.charId || !isJoinWindowOpen(match)) {
           await Promise.allSettled([
             removeFromOpenMatches(id),
             removeOpenMatchSummary(id),

@@ -1,3 +1,4 @@
+import { fulfillPayment } from "../../lib/paymentLedger";
 import { NextRequest, NextResponse } from "next/server";
 import { createPublicClient, decodeFunctionData, http, parseAbiItem } from "viem";
 import { celo } from "viem/chains";
@@ -7,6 +8,7 @@ import { TREASURY_ADDRESS, TREASURY_MINIPAY_ADDRESS, CUSD_CONTRACT, USDC_CONTRAC
 import { SEASON_PASS_CONTRACT, SEASON_PASS_ABI } from "../../lib/seasonPassContract";
 import { GDOLLAR_SEASON_PASS_CONTRACT, GDOLLAR_SEASON_PASS_ABI } from "../../lib/gdollarSeasonPassContract";
 import { SEASON_PLANS, type SeasonPlan } from "../../lib/seasonPassPlans";
+import { evaluateReferralQualification } from "../../lib/referralRewards";
 
 const TREASURY = TREASURY_ADDRESS;
 const TREASURY_MINIPAY = TREASURY_MINIPAY_ADDRESS;
@@ -209,10 +211,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Payment wallet cannot be the treasury wallet" }, { status: 403 });
   }
 
-  // Transaction dedup is enforced atomically after verification via SET NX
-  // (see below) so concurrent requests can't double-credit.
-  const txKey = `season-pass-tx:${txHash}`;
-
   const planConfig = SEASON_PLANS[plan];
   // The plan we actually credit. For contract purchases this is overridden with
   // the plan emitted on-chain, so a cheap purchase cannot be claimed as an
@@ -353,31 +351,19 @@ export async function POST(req: NextRequest) {
       }
     }
   }
-  // Atomically claim this transaction before crediting so two concurrent
-  // requests cannot both pass verification and stack the pass twice (H-03).
-  // The record is permanent (no expiry) so a tx can never be replayed after
-  // the pass lapses.
-  const reserved = await redis.set(txKey, "1", { nx: true });
-  if (!reserved) {
-    // Already claimed. If it credited THIS buyer's current pass, respond
-    // idempotently (the client may poll the same tx more than once); a
-    // different wallet reusing the tx is rejected.
-    const current = parseSeasonPassRecord(await redis.get(passKey(address)));
-    if (current && current.txHash === txHash) {
-      return NextResponse.json({ success: true, expiry: current.expiry, plan: current.plan });
-    }
-    return NextResponse.json({ error: "Transaction already used" }, { status: 409 });
-  }
-
   const durationMs = SEASON_PLANS[creditedPlan].days * 24 * 60 * 60 * 1000;
+  const result = await fulfillPayment({ kind: "pass", address, item: creditedPlan, txHash, durationMs });
+  if (result === "used") return NextResponse.json({ error: "Transaction already used for another purchase" }, { status: 409 });
+  const current = parseSeasonPassRecord(await redis.get(passKey(address)));
+  if (!current) return NextResponse.json({ error: "Could not read pass entitlement" }, { status: 503 });
+  const expiry = current.expiry;
 
-  // Stack on top of existing pass if still active
-  const existing = parseSeasonPassRecord(await redis.get(passKey(address)));
-  const baseExpiry = existing ? Math.max(Date.now(), existing.expiry) : Date.now();
-  const expiry = baseExpiry + durationMs;
-
-  const ttlSec = Math.ceil((expiry - Date.now()) / 1000) + 86400; // +1 day buffer
-  await redis.set(passKey(address), { expiry, plan: creditedPlan, txHash }, { ex: ttlSec });
+  // Buying a pass is the second half of a cash referral (the first is being G$
+  // verified), so this is the moment one can become payable. Evaluated here as
+  // well as on the ops dashboard because the two conditions land in either
+  // order — best-effort, since a referral must never be able to fail a purchase
+  // the buyer has already paid for. Idempotent, so the double call is free.
+  void evaluateReferralQualification(address).catch(() => {});
 
   return NextResponse.json({ success: true, expiry, plan: creditedPlan });
 }

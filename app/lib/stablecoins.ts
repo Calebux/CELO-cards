@@ -48,10 +48,12 @@ export type MiniPayStablecoinState = {
   /** Preferred coin balance formatted for display (2 dp). */
   preferredDisplay: string;
   loaded: boolean;
+  failed: boolean;
+  refresh: () => Promise<unknown>;
 };
 
 export function useMiniPayStablecoin(address: `0x${string}` | undefined, enabled: boolean): MiniPayStablecoinState {
-  const { data } = useReadContracts({
+  const { data, isError, refetch } = useReadContracts({
     contracts: MINIPAY_STABLECOINS.map(coin => ({
       address: coin.address,
       abi: ERC20_ABI,
@@ -69,7 +71,7 @@ export function useMiniPayStablecoin(address: `0x${string}` | undefined, enabled
 
   MINIPAY_STABLECOINS.forEach((coin, i) => {
     const result = data?.[i];
-    if (result?.status !== "success" || typeof result.result !== "bigint") return;
+    if (isError || result?.status !== "success" || typeof result.result !== "bigint") return;
     loaded = true;
     balances[coin.key] = result.result;
     const norm = normalize(result.result, coin.decimals);
@@ -87,5 +89,5 @@ export function useMiniPayStablecoin(address: `0x${string}` | undefined, enabled
     ? parseFloat(formatUnits(rawPreferred, preferred.decimals)).toFixed(2)
     : "—";
 
-  return { preferred, balances, preferredDisplay, loaded };
+  return { preferred, balances, preferredDisplay, loaded, failed: isError || !!data?.some(result => result.status === "failure"), refresh: refetch };
 }

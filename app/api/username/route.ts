@@ -1,11 +1,19 @@
+import { claimUsername } from "../../lib/usernameClaim";
+import { playerRequestAllowed, requirePlayerSession } from "../../lib/playerAuth";
 import { NextRequest, NextResponse } from "next/server";
 import { redis } from "../../lib/redis";
 import { checkRateLimit } from "../../lib/rateLimit";
-import { recordUsernameClaim } from "../../lib/signupMetrics";
+import { recordSignupSurface, recordUsernameClaim, resolveSignupSurface } from "../../lib/signupMetrics";
 
 // GET /api/username?address=0x...          → { address, username }
 // GET /api/username?addresses=0x1,0x2,...  → { map: Record<address, username> }
 // POST /api/username { address, username } → claim / update username
+//
+// The single-address GET also tags which surface the wallet plays on, but ONLY
+// when the caller passes `mp` — this endpoint is also used to look up OTHER
+// people's names, and tagging those would stamp the viewer's surface onto
+// someone else's wallet. `mp` is sent from the wallet-connect path alone, where
+// the address is the connected one by construction.
 export async function GET(req: NextRequest) {
   const address = req.nextUrl.searchParams.get("address")?.toLowerCase();
   const bulk = req.nextUrl.searchParams.get("addresses");
@@ -34,6 +42,18 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Invalid address" }, { status: 400 });
     }
     const username = await redis.get<string>(`user:addr:${address}`);
+
+    // Tagging on connect, not only on first claim, is what backfills the
+    // ~4,900 wallets that already had a username before any of this existed:
+    // each one is classified the next time its owner opens the game.
+    const mp = req.nextUrl.searchParams.get("mp");
+    if (mp !== null) {
+      await recordSignupSurface(
+        address,
+        resolveSignupSurface(req.headers.get("user-agent"), mp === "1"),
+      );
+    }
+
     return NextResponse.json({ address, username: username ?? null });
   }
 
@@ -41,16 +61,33 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  let body: { address?: string; username?: string };
+  let body: { address?: string; username?: string; minipay?: boolean };
   try {
     body = await req.json() as typeof body;
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   const { address, username } = body;
   if (!address || !/^0x[0-9a-fA-F]{40}$/.test(address)) {
     return NextResponse.json({ error: "Invalid address" }, { status: 400 });
+  }
+
+  // A FIRST username needs no account confirmation; renaming does. On MiniPay
+  // the confirmation is a zero-value transaction with a network fee, and a
+  // brand-new wallet usually holds nothing to pay it with — so requiring it
+  // here stopped almost every new MiniPay player at the naming step (claims fell
+  // from ~10/day to ~1/day after the 2026-11-18 deploy). Leaving the first
+  // claim open only lets someone name an address that has no name yet; the
+  // real owner can rename it after confirming, and nothing of value hangs off
+  // the name.
+  const existingName = await redis.get<string>(`user:addr:${address.toLowerCase()}`);
+  if (existingName) {
+    const authenticated = await requirePlayerSession(req, address);
+    if (typeof authenticated !== "string") return authenticated;
+  } else if (!playerRequestAllowed(req)) {
+    return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
   }
 
   // Rate limit: 5 username changes per address per hour
@@ -71,27 +108,15 @@ export async function POST(req: NextRequest) {
   }
 
   const addr = address.toLowerCase();
-  const nameKey = `user:name:${trimmed.toLowerCase()}`;
-
-  // Check uniqueness — allow re-claiming your own name
-  const existingOwner = await redis.get<string>(nameKey);
-  if (existingOwner && existingOwner !== addr) {
+  if (!(await claimUsername(addr, trimmed))) {
     return NextResponse.json({ error: "Username already taken" }, { status: 409 });
   }
-
-  // Remove old name mapping if user is renaming
-  const prevName = await redis.get<string>(`user:addr:${addr}`);
-  if (prevName && prevName.toLowerCase() !== trimmed.toLowerCase()) {
-    await redis.del(`user:name:${prevName.toLowerCase()}`);
-  }
-
-  // Persist both directions (no expiry — usernames are permanent)
-  await redis.set(`user:addr:${addr}`, trimmed);
-  await redis.set(nameKey, addr);
 
   // Stamp the first claim so "how many players joined today" is answerable.
   // NX inside, so a rename never re-dates an existing player as a new signup.
   await recordUsernameClaim(addr);
+  // ...and which surface they joined on, so that count can be split.
+  await recordSignupSurface(addr, resolveSignupSurface(req.headers.get("user-agent"), body.minipay));
 
   return NextResponse.json({ ok: true, username: trimmed });
 }

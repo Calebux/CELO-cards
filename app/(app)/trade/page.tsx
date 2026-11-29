@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAccount } from "wagmi";
@@ -77,7 +79,7 @@ export default function TradePage() {
     if (!address) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/trade?address=${address.toLowerCase()}&view=${view}`);
+      const res = await playerFetch(`/api/trade?address=${address.toLowerCase()}&view=${view}`);
       const data = await res.json() as { offers: TradeOffer[]; names?: Record<string, string> };
       if (view === "inbox") setInbox(data.offers);
       else setOutbox(data.offers);
@@ -96,7 +98,7 @@ export default function TradePage() {
     if (!address) return;
     setActionMsg(null);
     try {
-      const res = await fetch("/api/trade", {
+      const res = await playerFetch("/api/trade", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tradeId, action, address }),
@@ -128,7 +130,7 @@ export default function TradePage() {
     setSending(true);
     setActionMsg(null);
     try {
-      const res = await fetch("/api/trade", {
+      const res = await playerFetch("/api/trade", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -166,7 +168,8 @@ export default function TradePage() {
 
   return (
     <div style={{ position: "fixed", inset: 0, overflow: "hidden", background: "#000" }}>
-      <div ref={wrapRef} style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
+      <div ref={wrapRef}
+        data-ao-frame="" style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", transform: "var(--ao-tr)" }}>
         {/* Background */}
         <div style={{ position: "absolute", inset: 0, backgroundImage: `url(${BG_IMAGE})`, backgroundSize: "cover", backgroundPosition: "center", filter: "brightness(0.3)" }} />
         <div style={{ position: "absolute", inset: 0, background: "linear-gradient(135deg,rgba(86,164,203,0.08) 0%,transparent 60%)" }} />

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAccount } from "wagmi";
+import { ClaimHousePrizeButton } from "../../components/ClaimHousePrizeButton";
+import { formatBountyGdollar, houseBossBountyLive, HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR, HOUSE_BOSS_BOUNTY_POOL_GDOLLAR, HOUSE_BOSS_BOUNTY_WINNERS, HOUSE_BOSS_POINTS, houseBossCashPaused } from "../../lib/houseRewardConfig";
 import { MiniPayImage } from "../../components/MiniPayImage";
 import { WalletSection } from "../../components/WalletSection";
 import { useGameStore } from "../../lib/gameStore";
@@ -29,6 +31,7 @@ type HouseWinnerResponse = {
   claimedUsd: number;
   poolPrizeUsd: number;
   poolRemainingUsd: number;
+  bounty?: { live: boolean; remainingGdollar: number; paidGdollar: number };
 };
 
 function fallbackName(address: string, isMiniPay: boolean) {
@@ -74,7 +77,7 @@ export default function HouseBossChallengePage() {
     {
       step: "04",
       title: "CLAIM IN BOUNTY CORNER",
-      body: "Post your code in Bounty Corner inside t.me/actionorder. Ops can verify the win and release your reward from the pool.",
+      body: "Clearing the chamber scores its points straight away. The cash prize is paused for now; anything already won and approved is still claimable here.",
       icon: "💬",
       color: "#a855f7",
     },
@@ -103,9 +106,15 @@ export default function HouseBossChallengePage() {
     router.push("/create");
   };
 
-  const poolPrizeDisplay = `${data?.poolPrizeUsd ?? 100} USDT`;
+  // No `?? 100` fallback: before the fetch lands that invented a pool figure
+  // out of nothing, which is how a paused prize could still flash "100 USDT".
+  const cashPaused = houseBossCashPaused();
+  const poolPrizeDisplay = `${data?.poolPrizeUsd ?? 0} USDT`;
   const poolRemainingDisplay = `${Math.max(0, data?.poolRemainingUsd ?? 100).toFixed(0)} USDT`;
   const totalWinners = data?.totalWinners ?? 0;
+  // The G$ bounty: web only, never shown inside MiniPay.
+  const bountyOn = houseBossBountyLive() && !isMp;
+  const bountyLeft = data?.bounty?.remainingGdollar ?? HOUSE_BOSS_BOUNTY_POOL_GDOLLAR;
 
   return (
     <div style={{ width: "100vw", height: "100vh", overflow: "hidden", position: "fixed", backgroundColor: "#050505", fontFamily: "var(--font-space-grotesk), sans-serif" }}>
@@ -128,7 +137,8 @@ export default function HouseBossChallengePage() {
         <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to bottom, rgba(5,5,5,0.72) 0%, rgba(5,5,5,0.46) 40%, rgba(5,5,5,0.88) 100%)" }} />
       </div>
 
-      <div ref={wrapRef} style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", zIndex: 1, transform: "var(--ao-tr)" }}>
+      <div ref={wrapRef}
+        data-ao-frame="" style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", zIndex: 1, transform: "var(--ao-tr)" }}>
         <div style={{ position: "absolute", top: safeTop, left: 0, right: 0, height: 68, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 48px", borderBottom: "1px solid rgba(86,164,203,0.15)", backdropFilter: "blur(12px)", background: "rgba(5,5,5,0.7)", zIndex: 10 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
             <button onClick={() => router.back()} className="ko-btn ko-btn-secondary" style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 16px" }}>
@@ -150,38 +160,78 @@ export default function HouseBossChallengePage() {
         </div>
 
         <div style={{ position: "absolute", top: `calc(${safeTop} + 84px)`, left: 0, right: 0, height: 252, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 4, color: "#56a4cb", textTransform: "uppercase" }}>SEASON 2 · RISE OF THE AGENTS</div>
+          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 4, color: "#56a4cb", textTransform: "uppercase" }}>SEASON 2</div>
           <div style={{ fontSize: 68, fontWeight: 900, letterSpacing: "-3px", color: "white", textTransform: "uppercase", textAlign: "center", lineHeight: 1, textShadow: "0 0 40px rgba(251,204,92,0.25)" }}>
             HOUSE BOSS CHALLENGE
           </div>
           <div style={{ fontSize: 15, color: "#9ca3af", letterSpacing: 0.5, textAlign: "center", maxWidth: 640, lineHeight: 1.6 }}>
-            Beat our House AI through the full 5/5 Upper Chamber streak on HARD difficulty. Clear the final mirror fight, get your verified winner code, and claim from the {poolPrizeDisplay} pool prize. Wins on Easy or Moderate do not qualify.
+            Beat our House AI through the full 5/5 Upper Chamber streak on HARD difficulty. Clear the final
+            mirror fight without a rematch and it is worth{" "}
+            <span style={{ color: "#fbbf24", fontWeight: 800 }}>{HOUSE_BOSS_POINTS.toLocaleString()} points</span>.
+            Wins on Easy or Moderate do not qualify.
+            {bountyOn
+              ? <> Verified winners take a <span style={{ color: "#4ade80", fontWeight: 800 }}>{formatBountyGdollar(HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR)}</span> share of the {formatBountyGdollar(HOUSE_BOSS_BOUNTY_POOL_GDOLLAR)} bounty — {HOUSE_BOSS_BOUNTY_WINNERS} shares, first come first served.</>
+              : !cashPaused && <> Verified winners also claim from the {poolPrizeDisplay} pool prize.</>}
           </div>
 
           <div style={{ display: "flex", gap: 40, marginTop: 6, alignItems: "flex-start" }}>
+            {/* The reward, whatever it currently is. While the cash prize is
+                paused the pool figures are not shown at all rather than shown
+                as zero — a $0 pool reads as broken, and advertising a prize
+                that is not running is worse than saying nothing. */}
             <div style={{ textAlign: "center" }}>
-              <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2.5, color: "#6b7280", textTransform: "uppercase" }}>POOL PRIZE</div>
-              <div style={{ fontSize: 32, fontWeight: 900, color: "#4ade80", letterSpacing: -1, marginTop: 2, textShadow: "0 0 20px rgba(74,222,128,0.4)" }}>
-                {poolPrizeDisplay}
+              <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2.5, color: "#6b7280", textTransform: "uppercase" }}>Reward</div>
+              <div style={{ fontSize: 32, fontWeight: 900, color: "#fbbf24", letterSpacing: -1, marginTop: 2, textShadow: "0 0 20px rgba(251,191,36,0.35)" }}>
+                {HOUSE_BOSS_POINTS.toLocaleString()}
               </div>
+              <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2, color: "#6b7280", textTransform: "uppercase", marginTop: 2 }}>Points</div>
             </div>
-            <div style={{ textAlign: "center" }}>
-              <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2.5, color: "#6b7280", textTransform: "uppercase" }}>POOL LEFT</div>
-              <div style={{ fontSize: 28, fontWeight: 900, color: "#f59e0b", letterSpacing: -1, marginTop: 2 }}>
-                {poolRemainingDisplay}
-              </div>
-            </div>
+            {bountyOn && (
+              <>
+                <div style={{ textAlign: "center" }}>
+                  <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2.5, color: "#6b7280", textTransform: "uppercase" }}>NEW BOUNTY</div>
+                  <div style={{ fontSize: 32, fontWeight: 900, color: "#4ade80", letterSpacing: -1, marginTop: 2, textShadow: "0 0 20px rgba(74,222,128,0.4)" }}>
+                    {formatBountyGdollar(HOUSE_BOSS_BOUNTY_POOL_GDOLLAR)}
+                  </div>
+                </div>
+                <div style={{ textAlign: "center" }}>
+                  <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2.5, color: "#6b7280", textTransform: "uppercase" }}>BOUNTY LEFT</div>
+                  <div style={{ fontSize: 28, fontWeight: 900, color: "#f59e0b", letterSpacing: -1, marginTop: 2 }}>
+                    {formatBountyGdollar(bountyLeft)}
+                  </div>
+                </div>
+              </>
+            )}
+            {!cashPaused && !bountyOn && (
+              <>
+                <div style={{ textAlign: "center" }}>
+                  <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2.5, color: "#6b7280", textTransform: "uppercase" }}>POOL PRIZE</div>
+                  <div style={{ fontSize: 32, fontWeight: 900, color: "#4ade80", letterSpacing: -1, marginTop: 2, textShadow: "0 0 20px rgba(74,222,128,0.4)" }}>
+                    {poolPrizeDisplay}
+                  </div>
+                </div>
+                <div style={{ textAlign: "center" }}>
+                  <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2.5, color: "#6b7280", textTransform: "uppercase" }}>POOL LEFT</div>
+                  <div style={{ fontSize: 28, fontWeight: 900, color: "#f59e0b", letterSpacing: -1, marginTop: 2 }}>
+                    {poolRemainingDisplay}
+                  </div>
+                </div>
+              </>
+            )}
             <div style={{ textAlign: "center" }}>
               <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2.5, color: "#6b7280", textTransform: "uppercase" }}>VERIFIED WINNERS</div>
               <div style={{ fontSize: 28, fontWeight: 900, color: "#b9e7f4", letterSpacing: -1, marginTop: 2 }}>
                 {totalWinners}
               </div>
             </div>
+            {/* The prize itself, where the Telegram signpost used to be. It
+                renders nothing at all for a wallet that has never won, so the
+                header does not grow an empty slot for everyone else. */}
             {address && (
               <div style={{ textAlign: "center" }}>
-                <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2.5, color: "#6b7280", textTransform: "uppercase" }}>CLAIM CHANNEL</div>
-                <div style={{ fontSize: 16, fontWeight: 800, color: "#fbbf24", letterSpacing: 0.4, marginTop: 6 }}>
-                  BOUNTY CORNER
+                <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: 2.5, color: "#6b7280", textTransform: "uppercase" }}>YOUR PRIZE</div>
+                <div style={{ marginTop: 6, display: "flex", justifyContent: "center" }}>
+                  <ClaimHousePrizeButton />
                 </div>
               </div>
             )}
@@ -237,11 +287,26 @@ export default function HouseBossChallengePage() {
                           </div>
                         </div>
                         <div style={{ display: "flex", gap: 16, alignItems: "center", flexShrink: 0 }}>
+                          {/* What this particular win is worth, read off its own
+                              record rather than today's rules. A win banked while
+                              the cash prize ran is still worth its $5 and says so
+                              through a pause; one won during the pause carries no
+                              dollar value and shows its points instead — "$0"
+                              would just read as broken. */}
                           <div style={{ textAlign: "right" }}>
-                            <div style={{ fontSize: 15, fontWeight: 800, color: winner.status === "pending" ? "#fbbf24" : "#4ade80" }}>${winner.rewardUsd.toFixed(0)}</div>
-                            <div style={{ fontSize: 9, color: "#475569", letterSpacing: 1 }}>
-                              {winner.status === "pending" ? "IN REVIEW" : "REWARD"}
-                            </div>
+                            {winner.rewardUsd > 0 ? (
+                              <>
+                                <div style={{ fontSize: 15, fontWeight: 800, color: winner.status === "pending" ? "#fbbf24" : "#4ade80" }}>${winner.rewardUsd.toFixed(0)}</div>
+                                <div style={{ fontSize: 9, color: "#475569", letterSpacing: 1 }}>
+                                  {winner.status === "pending" ? "IN REVIEW" : "REWARD"}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div style={{ fontSize: 15, fontWeight: 800, color: "#fbbf24" }}>{HOUSE_BOSS_POINTS.toLocaleString()}</div>
+                                <div style={{ fontSize: 9, color: "#475569", letterSpacing: 1 }}>POINTS</div>
+                              </>
+                            )}
                           </div>
                           <div style={{ textAlign: "right" }}>
                             <div style={{ fontSize: 11, fontWeight: 700, color: "#b9e7f4" }}>
@@ -278,14 +343,34 @@ export default function HouseBossChallengePage() {
             <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(86,164,203,0.18)", borderRadius: 8, padding: "16px 18px" }}>
               <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: 3, color: "#6b7280", textTransform: "uppercase", marginBottom: 10 }}>EVENT RULE</div>
               <div style={{ fontSize: 13, color: "#9ca3af", lineHeight: 1.65 }}>
-                This is not a ranked leaderboard race. The prize is for players who beat the full House 5/5 streak on HARD difficulty and get a verified winner code from the final match.
+                This is not a ranked leaderboard race. The reward is for players who beat the full House
+                5/5 streak on HARD difficulty and clear the final mirror fight without a rematch.
               </div>
             </div>
 
             <div style={{ background: "rgba(251,204,92,0.05)", border: "1px solid rgba(251,204,92,0.24)", borderRadius: 8, padding: "16px 18px" }}>
-              <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: 3, color: "#6b7280", textTransform: "uppercase", marginBottom: 10 }}>CLAIM FLOW</div>
+              <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: 3, color: "#6b7280", textTransform: "uppercase", marginBottom: 10 }}>
+                {bountyOn ? "BOUNTY CLAIM FLOW" : cashPaused ? "CASH PRIZE PAUSED" : "CLAIM FLOW"}
+              </div>
               <div style={{ fontSize: 13, color: "#9ca3af", lineHeight: 1.65 }}>
-                Win the final mirror fight, copy the code from the House Winner modal, then post it in <span style={{ color: "#fbbf24", fontWeight: 700 }}>Bounty Corner</span> at <span style={{ color: "#b9e7f4", fontWeight: 700 }}>t.me/actionorder</span>.
+                {bountyOn ? (
+                  <>
+                    Clear the final mirror fight without a rematch and your win enters the bounty. We confirm every win by hand, then a{" "}
+                    <span style={{ color: "#fbbf24", fontWeight: 700 }}>Claim</span> button appears here and pays your{" "}
+                    <span style={{ color: "#4ade80", fontWeight: 700 }}>{formatBountyGdollar(HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR)}</span> straight to your wallet. One share per player.
+                  </>
+                ) : cashPaused ? (
+                  <>
+                    The cash prize is on hold for now. Clearing the chamber still scores its{" "}
+                    <span style={{ color: "#fbbf24", fontWeight: 700 }}>{HOUSE_BOSS_POINTS.toLocaleString()} points</span>,
+                    and anything already won and approved stays claimable.
+                  </>
+                ) : (
+                  <>
+                    Win the final mirror fight and your win is recorded automatically. We confirm it, then a{" "}
+                    <span style={{ color: "#4ade80", fontWeight: 700 }}>Claim</span> button appears here and pays straight to your wallet.
+                  </>
+                )}
               </div>
             </div>
 

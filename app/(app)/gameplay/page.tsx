@@ -1,5 +1,7 @@
 "use client";
 
+import { playerFetch } from "../../lib/playerFetch";
+
 const STUCK_GAME_TIMEOUT_MS = 90_000;
 const MATCH_LOADING_DURATION_MS = 2200;
 
@@ -8,14 +10,16 @@ import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAccount, useSignMessage } from "wagmi";
 import { useGameStore } from "../../lib/gameStore";
-import { BOUNTY_WINS_PER_DAY, bountyPausedOn } from "../../lib/bountyConfig";
+import { bountyDayUTC, bountyPausedOn, bountyWinsPerDay } from "../../lib/bountyConfig";
+import { HOUSE_BOSS_POINTS_CLEAN, HOUSE_BOSS_POINTS_RETRIED } from "../../lib/houseBossRun";
+import { useVsHouseMatchRecorder } from "../../lib/bossEntry";
 import { Card, getArenaBackground, CHARACTERS } from "../../lib/gameData";
 import { SlotResult } from "../../lib/combatEngine";
-import { playSound, startBgMusic, stopBgMusic } from "../../lib/soundManager";
+import { playSound, stopBgMusic } from "../../lib/soundManager";
 import { formatUnits } from "viem";
 import { PAYOUT_AMOUNT, DUAL_WAGER_PAYOUT, DUAL_WAGER_PAYOUT_CELO, PAYOUT_AMOUNT_USDT, DUAL_WAGER_PAYOUT_USDT } from "../../lib/cusd";
 import { DUAL_WAGER_PAYOUT_GDOLLAR } from "../../lib/gooddollar";
-import { ClashCinematic, CLASH_STYLES, getTypeColor, getTypeIcon, getTypeBg } from "./ClashCinematic";
+import { ClashCinematic, CLASH_STYLES, clashExtraMs, getTypeColor, getTypeIcon, getTypeBg } from "./ClashCinematic";
 import { MatchLoadingScreen } from "../../components/MatchLoadingScreen";
 import { MiniPayImage } from "../../components/MiniPayImage";
 import { useMobileViewportMode } from "../../lib/mobile";
@@ -100,13 +104,21 @@ export default function Gameplay() {
     activeAttunedCardIds,
     upperChamberActive,
     upperChamberRound,
+    upperChamberRetried,
+    markUpperChamberRetried,
     advanceUpperChamber,
     addBonusPoints,
     bountyCapReached,
+    aiDifficulty,
   } = useGameStore();
   const { address } = useAccount();
   const { signMessageAsync } = useSignMessage();
   const signMatchAction = useMatchActionAuth();
+  // Every VS House match goes on-chain, not just the one started from /create.
+  // Rematch, new character and the next opponent in a streak all reach the same
+  // game and were the reason the registry saw one event per session instead of
+  // one per match. Fire-and-forget — see useVsHouseMatchRecorder.
+  const recordVsHouseMatch = useVsHouseMatchRecorder();
 
   const isMatchEnd = matchPhase === "match-end";
   const coachReady = useIdleReady(!isMatchEnd, isMp || isMobileViewport ? 1800 : 1200);
@@ -209,7 +221,7 @@ export default function Gameplay() {
     const pollOnce = async () => {
       if (cancelled) return;
       try {
-        const res = await fetch(`/api/match/${matchId}?role=${playerRole}`);
+        const res = await playerFetch(`/api/match/${matchId}?role=${playerRole}`);
         const data = await res.json() as {
           abortedBy?: string | null;
           phase?: "waiting-for-opponent" | "resolved" | "lobby" | "timed-out";
@@ -271,11 +283,7 @@ export default function Gameplay() {
     return unsub;
   }, [storePersist]);
 
-  // Start background music on mount
-  useEffect(() => {
-    startBgMusic();
-    return () => stopBgMusic();
-  }, []);
+  // Music is chosen per route by <GameAudio /> (battle bed here, theme elsewhere).
 
   useEffect(() => {
     if (houseWinnerPreview) {
@@ -290,7 +298,7 @@ export default function Gameplay() {
     let cancelled = false;
     const recover = async () => {
       try {
-        const res = await fetch(`/api/match/${matchId}?role=${playerRole}`);
+        const res = await playerFetch(`/api/match/${matchId}?role=${playerRole}`);
         if (!res.ok) return;
         const data = await res.json() as {
           phase: "waiting-for-opponent" | "resolved" | "lobby" | "timed-out";
@@ -458,12 +466,14 @@ export default function Gameplay() {
     const result = precomputedRound?.[idx];
     if (!result) return;
 
-    // Play clash sound + show cinematic
+    // Play clash sound + show cinematic. A slot where an ultimate fires plays
+    // the character's finisher first, so it runs longer.
+    const extra = clashExtraMs(result, selectedCharacter, opponentCharacter);
     playSound("clash");
     setClashAnim({ result, fadeOut: false });
 
     // After 3.5s start fade-out
-    setTimeout(() => setClashAnim({ result, fadeOut: true }), 3500);
+    setTimeout(() => setClashAnim({ result, fadeOut: true }), 3500 + extra);
 
     // After cinematic fully done, commit result to state (4 seconds)
     setTimeout(() => {
@@ -488,13 +498,15 @@ export default function Gameplay() {
         setTimeout(() => setComboBanner(null), 1500);
       }
       setTimeout(() => setIsAnimating(false), 300);
-    }, 3900);
-  }, [revealedSlots, isAnimating, playerCards, opponentOrder, precomputedRound]);
+    }, 3900 + extra);
+  }, [revealedSlots, isAnimating, playerCards, opponentOrder, precomputedRound, selectedCharacter, opponentCharacter]);
 
   // Auto-reveal all slots with delay
   const autoReveal = useCallback(() => {
     let delay = 0;
     for (let i = revealedSlots; i < 5; i++) {
+      const slot = precomputedRound?.[i];
+      const extra = slot ? clashExtraMs(slot, selectedCharacter, opponentCharacter) : 0;
       setTimeout(() => {
         const pCard = playerCards[i];
         const oCard = opponentOrder[i];
@@ -505,7 +517,7 @@ export default function Gameplay() {
         if (!result) return;
 
         setClashAnim({ result, fadeOut: false });
-        setTimeout(() => setClashAnim({ result, fadeOut: true }), 3500);
+        setTimeout(() => setClashAnim({ result, fadeOut: true }), 3500 + extra);
 
         setTimeout(() => {
           setClashAnim(null);
@@ -515,16 +527,16 @@ export default function Gameplay() {
           setTotalPlayerKnock((p) => p + result.playerKnock);
           setTotalOpponentKnock((p) => p + result.opponentKnock);
           setRevealedSlots(i + 1);
-        }, 3900);
+        }, 3900 + extra);
       }, delay);
-      delay += 4100;
+      delay += 4100 + extra;
     }
     setTimeout(() => {
       finishRound();
       setShowResult(true);
       playSound("roundEnd");
     }, delay + 500);
-  }, [revealedSlots, playerCards, opponentOrder, finishRound, precomputedRound]);
+  }, [revealedSlots, playerCards, opponentOrder, finishRound, precomputedRound, selectedCharacter, opponentCharacter]);
 
   // Show round result after all slots revealed
   useEffect(() => {
@@ -653,7 +665,7 @@ export default function Gameplay() {
               payload: {},
             })
           : undefined;
-        await fetch(`/api/match/${matchId}`, {
+        await playerFetch(`/api/match/${matchId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "quit", role: playerRole, matchAuth }),
@@ -719,17 +731,23 @@ export default function Gameplay() {
                 opponentCharacterId: opponentCharacter.id,
               }),
             });
-            const data = await res.json().catch(() => ({})) as { rewardCode?: string; rewardUsd?: number; pending?: boolean; message?: string; error?: string };
+            const data = await res.json().catch(() => ({})) as { rewardCode?: string; rewardUsd?: number; pending?: boolean; retried?: boolean; pointsAwarded?: number; message?: string; error?: string };
+            // Cleared the chamber, but on a rematch: points only, no code.
+            if (res.ok && data.retried) {
+              addBonusPoints(data.pointsAwarded ?? 0);
+              setHouseWinnerPending(data.message ?? "Chamber cleared — this run pays points only.");
+              return;
+            }
             // Win recorded, reward pending manual verification (no auto-code).
             if (res.ok && data.pending) {
-              addBonusPoints(5000);
+              addBonusPoints(data.pointsAwarded ?? 0);
               setHouseWinnerPending(data.message ?? "Your House win is recorded! Rewards are verified and sent on Telegram.");
               return;
             }
             if (!res.ok || !data.rewardCode || !data.rewardUsd) {
               throw new Error(data.error ?? "Could not verify this House win right now.");
             }
-            addBonusPoints(5000);
+            addBonusPoints(data.pointsAwarded ?? 0);
             setHouseWinnerReward({ rewardCode: data.rewardCode, rewardUsd: data.rewardUsd });
             setHouseWinnerModalOpen(true);
           } catch (err) {
@@ -739,6 +757,7 @@ export default function Gameplay() {
           }
         return;
       }
+      recordVsHouseMatch(address, isMp, aiDifficulty);
       resetMatch();
       setVsBot(true);
       setMatchMode("vshouse");
@@ -761,7 +780,7 @@ export default function Gameplay() {
     setPayoutTxHash(null);
     // Pick new opponent and auto-lock cards
     startMatch();
-    autoLockOrder();
+    void autoLockOrder().catch(() => router.push("/loadout"));
     // Re-show loading screen
     setMatchLoading(true);
     setTimeout(() => setMatchLoading(false), matchLoadingDurationMs);
@@ -829,7 +848,8 @@ export default function Gameplay() {
           100% { opacity: 1; transform: scale(1); }
         }
       ` }} />
-      <div ref={wrapRef} style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", willChange: "transform", transform: "var(--ao-tr)" }}>
+      <div ref={wrapRef}
+        data-ao-frame="" style={{ width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", willChange: "transform", transform: "var(--ao-tr)" }}>
 
         {/* VS loading screen — inside the canvas so it gets the portrait rotation */}
         {matchLoading && (
@@ -1742,11 +1762,11 @@ export default function Gameplay() {
                       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
                         <span style={{ fontSize: 13 }}>⏳</span>
                         <span style={{ fontSize: 10, fontWeight: 800, color: "#fbbf24", letterSpacing: 1.5, textTransform: "uppercase" }}>
-                          Didn&apos;t beat your top {BOUNTY_WINS_PER_DAY}
+                          Didn&apos;t beat your top {bountyWinsPerDay(bountyDayUTC())}
                         </span>
                       </div>
                       <p style={{ margin: 0, fontSize: 11, lineHeight: 1.6, color: "#cbd5e1" }}>
-                        Your <strong style={{ color: "#e2e8f0" }}>best {BOUNTY_WINS_PER_DAY} House wins</strong> each day count toward the bounty, and this one
+                        Your <strong style={{ color: "#e2e8f0" }}>best {bountyWinsPerDay(bountyDayUTC())} House wins</strong> each day count toward the bounty, and this one
                         didn&apos;t beat any of them. It still counts toward your total points and the leaderboard. Resets 00:00 UTC.
                         <br />
                         <span style={{ color: "#fbbf24", fontWeight: 700 }}>Win on a harder tier and it replaces a weaker one:</span> Hard pays 2× per win, Boss fights always count.
@@ -1778,6 +1798,12 @@ export default function Gameplay() {
                           resetMatch();
                           router.push(matchMode === "ranked" ? "/create?mode=ranked" : "/create?mode=tourney");
                         } else {
+                          recordVsHouseMatch(address, isMp, aiDifficulty);
+                          // Replaying a chamber fight is the retry the reward
+                          // tier hinges on. Marked here rather than on the loss
+                          // itself, because a player who walks away instead of
+                          // rematching has not retried anything.
+                          if (upperChamberActive) markUpperChamberRetried();
                           rematch();
                           router.push("/loadout");
                         }
@@ -1788,7 +1814,7 @@ export default function Gameplay() {
                     </button>
                     {/* Play Again — new character */}
                     <button
-                      onClick={() => { resetMatch(); router.push("/select-character"); }}
+                      onClick={() => { recordVsHouseMatch(address, isMp, aiDifficulty); resetMatch(); router.push("/select-character"); }}
                       style={{ flex: 2, height: isCompactPhone ? 60 : 52, background: "linear-gradient(135deg, #1a3a52, #0f2233)", border: "1.5px solid #56a4cb", borderRadius: 6, cursor: "pointer", fontFamily: "inherit", fontWeight: 800, fontSize: isCompactPhone ? 13 : 12, letterSpacing: 1.5, color: "#b9e7f4", textTransform: "uppercase", clipPath: "polygon(0 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%)" }}
                     >
                       NEW MATCH
@@ -1813,7 +1839,14 @@ export default function Gameplay() {
                       >
                         {upperChamberActive
                           ? upperChamberRound >= 4
-                            ? (claimingHouseWinner ? "VERIFYING..." : houseWinnerReward ? "SHOW WINNER CODE ★" : "CLAIM 5000 PTS ★")
+                            ? (claimingHouseWinner
+                                ? "VERIFYING..."
+                                : houseWinnerReward
+                                  ? "SHOW WINNER CODE ★"
+                                  // A rematched run still pays, just less and
+                                  // without the reward — promising 5,000 here
+                                  // and then refusing is the whole bug.
+                                  : `CLAIM ${(upperChamberRetried ? HOUSE_BOSS_POINTS_RETRIED : HOUSE_BOSS_POINTS_CLEAN).toLocaleString()} PTS ★`)
                             : `FIGHT ${upperChamberRound + 2}/5 ▶`
                           : "NEXT ▶"}
                       </button>
@@ -1903,6 +1936,8 @@ export default function Gameplay() {
             opponentColor={opponent?.color || "#f906a8"}
             fadeOut={clashAnim.fadeOut}
             arenaBackground={BG_MAIN}
+            playerCharacter={player}
+            opponentCharacter={opponent}
           />
         )}
         {/* Game stuck recovery overlay */}

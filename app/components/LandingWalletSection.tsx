@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { useAccount, useBalance, useConnect, useConnectors, useDisconnect, useReadContract, useSwitchChain } from "wagmi";
+import { useAccount, useBalance, useConnect, useConnectors, useConfig, useDisconnect, useReadContract, useSwitchChain } from "wagmi";
+import { connectWallet } from "../lib/connectWallet";
 import { celo } from "wagmi/chains";
 import { formatUnits } from "viem";
 import { formatAddress } from "../lib/minipayRuntime";
@@ -111,6 +112,7 @@ function MuteButton() {
 export function LandingWalletSection() {
   const { address, isConnected } = useAccount();
   const { connectAsync } = useConnect();
+  const config = useConfig();
   const { disconnectAsync } = useDisconnect();
   const connectors = useConnectors();
   const { switchChainAsync } = useSwitchChain();
@@ -260,7 +262,7 @@ export function LandingWalletSection() {
     setSigningIn(true);
     void (async () => {
       try {
-        await connectAsync({ connector, chainId: celo.id });
+        await connectWallet(config, connector, celo.id);
       } catch (e) {
         // Never swallow this silently: a blocked popup or a failed SDK load
         // otherwise looks identical to a dead button.

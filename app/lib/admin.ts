@@ -3,6 +3,7 @@ import { redis } from "./redis";
 
 export const OPS_ALLOWLIST = [
   "0x0067378592a4d0ccc3146dba13137e21589921ed",
+  "0x0b7d9fd597bfe8cfc2680f3043250af93790f4cb",
 ] as const;
 
 export const OPS_SESSION_COOKIE = "ao_ops_session";

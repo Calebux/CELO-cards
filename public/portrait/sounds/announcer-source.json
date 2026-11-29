@@ -1,0 +1,10 @@
+{
+  "provider": "StableVoice",
+  "model": "chatterbox",
+  "voice": "Archer",
+  "generatedAt": "2026-11-19",
+  "jobId": "cmwnaq2ng000008l9kdtatvr6",
+  "sourceUrl": "https://f.stableupload.dev/rtpjphzd82/action-order-announcer.wav",
+  "sourceHosting": "Temporary; finished clips are packaged locally",
+  "trimSeconds": { "choose": [0.10, 0.89], "kaira": [0.90, 1.33], "kenji": [1.38, 1.92], "riven": [1.95, 2.46], "zane": [2.47, 2.81], "elara": [2.81, 3.36], "versus": [3.36, 3.87] }
+}

@@ -4,6 +4,7 @@
 import { createConnector } from "wagmi";
 import { celo } from "wagmi/chains";
 import { isMiniPay } from "./minipayRuntime";
+import { waitForWeb3AuthAccounts } from "./web3authResume";
 import {
   clearWeb3AuthSessionHint as clearHint,
   hasWeb3AuthSessionHint as hasHint,
@@ -151,6 +152,7 @@ export function createWeb3AuthConnector() {
       if (web3auth.connected && web3auth.provider) {
         provider = web3auth.provider;
       } else {
+        if (_parameters?.isReconnecting) throw new Error("The saved wallet session is not ready.");
         // Persist the session hint BEFORE connecting. On mobile, connect() uses
         // redirect uxMode and navigates away, so any code after it never runs on
         // this page load — the hint is what lets WalletSync re-attach the restored
@@ -170,7 +172,7 @@ export function createWeb3AuthConnector() {
       }
       if (!provider) throw new Error("Web3Auth: no provider after connect");
       persistWeb3AuthSession();
-      const accounts = (await provider.request({ method: "eth_accounts" })) as `0x${string}`[];
+      const accounts = await waitForWeb3AuthAccounts(() => provider.request({ method: "eth_accounts" }));
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       return { accounts: accounts as readonly `0x${string}`[], chainId: celo.id } as any;
     },

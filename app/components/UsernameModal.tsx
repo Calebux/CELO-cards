@@ -1,9 +1,12 @@
 "use client";
 
+import { playerFetch } from "../lib/playerFetch";
+
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAccount } from "wagmi";
 import { useGameStore } from "../lib/gameStore";
 import { DESIGN_W, DESIGN_H } from "../lib/designConstants";
+import { isMiniPay } from "../lib/minipayRuntime";
 
 export function UsernameModal() {
   const { address } = useAccount();
@@ -70,7 +73,7 @@ export function UsernameModal() {
     if (checkedRef.current === address) return;
     checkedRef.current = address;
 
-    void fetch(`/api/username?address=${address.toLowerCase()}&t=${Date.now()}`)
+    void playerFetch(`/api/username?address=${address.toLowerCase()}&t=${Date.now()}`)
       .then((r) => r.json())
       .then((d: { username?: string | null }) => {
         if (d.username) {
@@ -95,10 +98,13 @@ export function UsernameModal() {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/username", {
+      const res = await playerFetch("/api/username", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address, username: trimmed }),
+        // Which surface the player joined on, so new signups can be split
+        // MiniPay vs web. minipayRuntime, not lib/minipay — this is the
+        // dependency-free detector, so no wallet client lands in this bundle.
+        body: JSON.stringify({ address, username: trimmed, minipay: isMiniPay() }),
       });
       const data = await res.json() as { ok?: boolean; username?: string; error?: string };
       if (!res.ok) {
@@ -126,7 +132,8 @@ export function UsernameModal() {
       backdropFilter: "blur(10px)",
       overflow: "hidden",
     }}>
-      <div ref={wrapRef} style={isMobileModal
+      <div ref={wrapRef}
+        data-ao-frame="" style={isMobileModal
         ? { position: "fixed", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }
         : { width: DESIGN_W, height: DESIGN_H, position: "absolute", top: 0, left: 0, transformOrigin: "top left", display: "flex", alignItems: "center", justifyContent: "center", transform: "translate(-9999px, -9999px) scale(0.001)" }
       }>
