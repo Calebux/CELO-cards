@@ -48,7 +48,9 @@ export async function POST(req: NextRequest) {
   // Revoking is only meaningful before the prize is taken. Once the treasury
   // has sent it there is nothing to withdraw, and quietly flipping the record
   // back to pending would only hide a payment that already happened.
-  const claimed = await redis.get(`house-reward-claim:${playerAddress}`).catch(() => null);
+  const claimed = (existing.rewardGdollar ?? 0) > 0
+    ? await redis.get(`house-bounty-claim:${playerAddress}`).catch(() => null)
+    : await redis.get(`house-reward-claim:${playerAddress}`).catch(() => null);
   if (claimed) {
     return NextResponse.json(
       { error: "Already claimed and paid — this win can no longer be changed." },
@@ -94,8 +96,9 @@ export async function GET(req: NextRequest) {
     playerName: r.playerName,
     verifiedAt: r.verifiedAt,
     rewardUsd: r.rewardUsd,
+    rewardGdollar: r.rewardGdollar ?? 0,
     approved: isVerifiedReward(r),
-    paid: !!(await redis.get(`house-reward-claim:${r.playerAddress.toLowerCase()}`).catch(() => null)),
+    paid: !!(await redis.get(`${(r.rewardGdollar ?? 0) > 0 ? "house-bounty-claim" : "house-reward-claim"}:${r.playerAddress.toLowerCase()}`).catch(() => null)),
   })));
   return NextResponse.json({ rows });
 }

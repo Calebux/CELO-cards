@@ -36,13 +36,14 @@ export function PortraitMatchRecord({ summary = false }: { summary?: boolean }) 
 
 export function PortraitLeaderboard() {
   const account = usePortraitAccount();
-  const [tab, setTab] = useState<"ranked" | "casual">("ranked");
+  const [tab, setTab] = useState<"weekly" | "ranked" | "casual">("weekly");
   const { data, isPending, isError, refetch } = useQuery({ queryKey: ["portrait-leaderboard", tab], enabled: account.serviceReady,
-    queryFn: () => read<{ players: (PlayerEntry & { rank: number })[] }>(`/api/leaderboard?tab=${tab}&limit=50`),
+    queryFn: () => read<{ players: (PlayerEntry & { rank: number })[]; resetsAt?: number }>(`/api/leaderboard?tab=${tab}&limit=50`),
   });
   return <>
-    <div className={s.filterBar} role="group" aria-label="Leaderboard mode">{(["ranked", "casual"] as const).map(value => <button aria-pressed={tab === value} key={value} onClick={() => setTab(value)}>{value}</button>)}</div>
+    <div className={s.filterBar} role="group" aria-label="Leaderboard mode">{(["weekly", "ranked", "casual"] as const).map(value => <button aria-pressed={tab === value} key={value} onClick={() => setTab(value)}>{value}</button>)}</div>
     {!account.serviceReady ? <p className={s.notice}>The online leaderboard is unavailable in this local environment.</p> : isPending ? <p role="status" className={s.notice}>Loading standings…</p> : isError ? <p role="alert" className={s.error}>Couldn't load standings. <button onClick={() => void refetch()}>Retry</button></p> : <>
+      {tab === "weekly" && data?.resetsAt && <p className={s.notice}>House and Ranked matches this week. Resets {new Date(data.resetsAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}.</p>}
       <div className={s.tableHead}><span>PLAYER</span><span>POINTS</span><span>WINS</span></div>
       {data?.players.map(player => <div className={s.rankRow} key={player.address}><span><b>{player.rank}</b>{player.name || (account.miniPay ? "Player" : `${player.address.slice(0, 6)}…${player.address.slice(-4)}`)}</span><strong>{player.points}</strong><span>{player.wins}</span></div>)}
       {!data?.players.length && <p className={s.notice}>No standings yet.</p>}

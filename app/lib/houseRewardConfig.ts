@@ -33,3 +33,34 @@ export function houseBossCashPaysOn(day: string): boolean {
 export function houseBossCashPaused(at: number = Date.now()): boolean {
   return !houseBossCashPaysOn(new Date(at).toISOString().slice(0, 10));
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE 150,000 G$ HOUSE BOSS BOUNTY (from 2026-11-29).
+//
+// A G$ pot split evenly across the first BOUNTY winners whose clean Hard run is
+// approved on ops. Web only: G$ cannot appear or be paid inside MiniPay, so a
+// MiniPay win stays points-only and MiniPay surfaces never mention it.
+//
+// Separate from the paused $5 prize above: its own record field (rewardGdollar),
+// its own claim key and its own spend counter, so neither can drain the other
+// and a player paid under the old terms can still win this one.
+//
+// The payout is this constant, never a stored value (C-02).
+// ─────────────────────────────────────────────────────────────────────────────
+export const HOUSE_BOSS_BOUNTY_STARTS_ON = "2026-11-29";
+export const HOUSE_BOSS_BOUNTY_POOL_GDOLLAR = 150_000;
+export const HOUSE_BOSS_BOUNTY_WINNERS = 10;
+export const HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR = Math.floor(HOUSE_BOSS_BOUNTY_POOL_GDOLLAR / HOUSE_BOSS_BOUNTY_WINNERS);
+
+/** Whether a win recorded on `day` (UTC) enters the G$ bounty. */
+export function houseBossBountyLiveOn(day: string): boolean {
+  return day >= HOUSE_BOSS_BOUNTY_STARTS_ON;
+}
+
+export function houseBossBountyLive(at: number = Date.now()): boolean {
+  return houseBossBountyLiveOn(new Date(at).toISOString().slice(0, 10));
+}
+
+export function formatBountyGdollar(amount: number): string {
+  return `${amount.toLocaleString("en-US")} G$`;
+}

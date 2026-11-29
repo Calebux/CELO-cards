@@ -8,11 +8,11 @@ export function usePortraitArenaAudio(stage: string, fighter: string, opponent: 
   useEffect(() => {
     const last = previous.current;
     previous.current = { stage, fighter, opponent };
-    arenaAudio.setVolume(volume);
-    if (!sound || volume === 0 || !["fighter", "opponent"].includes(stage) || document.hidden) {
-      arenaAudio.stop(!sound || volume === 0 || document.hidden); return;
-    }
-    void arenaAudio.startMusic();
+    arenaAudio.setVolume(sound ? volume : 0);
+    const selection = ["fighter", "opponent"].includes(stage);
+    const quiet = ["loadout", "combat", "starting", "waiting", "result"].includes(stage);
+    arenaAudio.setMusic(!sound || volume === 0 || quiet ? null : selection ? "arena" : "welcome", !sound || volume === 0);
+    if (!sound || volume === 0 || !selection || document.hidden) return;
     // Debounce roster browsing; only the final choice speaks. All scheduled
     // names are cancelled when the player advances, goes back or mutes.
     const timer = window.setTimeout(() => {
@@ -24,7 +24,7 @@ export function usePortraitArenaAudio(stage: string, fighter: string, opponent: 
   }, [stage, fighter, opponent, sound, volume]);
 
   useEffect(() => {
-    const hide = () => { if (document.hidden) arenaAudio.stop(true); };
+    const hide = () => arenaAudio.setHidden(document.hidden);
     document.addEventListener("visibilitychange", hide);
     return () => { document.removeEventListener("visibilitychange", hide); arenaAudio.stop(true); };
   }, []);

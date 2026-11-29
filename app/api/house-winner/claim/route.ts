@@ -10,7 +10,11 @@ import { USDT_CONTRACT } from "../../../lib/cusd";
 import { verifyTreasuryActionSignature } from "../../../lib/treasuryAuth";
 import { getHouseWinnerRewardActivity } from "../../../lib/opsActivity";
 import { usdToGdollar } from "../../../lib/bounty";
+import { HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR, HOUSE_BOSS_BOUNTY_POOL_GDOLLAR as HOUSE_BOSS_BOUNTY_POOL_GDOLLAR_CAP } from "../../../lib/houseRewardConfig";
 import {
+  bountyClaimableState,
+  houseBountyClaimKey,
+  HOUSE_BOUNTY_PAID_KEY,
   buildHouseClaimAuthMessage,
   claimableState,
   houseClaimKey,
@@ -42,7 +46,7 @@ const PAYOUT_TOKENS = {
   usdt: { address: USDT_CONTRACT, decimals: 6, label: "USDT" },
 } as const;
 
-type ClaimBody = { address?: string; signature?: string; isMiniPay?: boolean };
+type ClaimBody = { address?: string; signature?: string; isMiniPay?: boolean; prize?: "bounty" | "cash" };
 
 /** The caller's own reward record, preferring an approved one. */
 async function rewardFor(address: string): Promise<RewardRecordLike | null> {
@@ -55,24 +59,46 @@ async function rewardFor(address: string): Promise<RewardRecordLike | null> {
   return mine.find(isVerifiedReward) ?? mine[0] ?? null;
 }
 
+/** The caller's newest win that entered the G$ bounty, preferring an approved one. */
+async function bountyRecordFor(address: string): Promise<RewardRecordLike | null> {
+  const addr = address.toLowerCase();
+  const mine = (await getHouseWinnerRewardActivity())
+    .filter((r) => r.playerAddress?.toLowerCase() === addr && (r.rewardGdollar ?? 0) > 0)
+    .sort((a, b) => (b.verifiedAt ?? 0) - (a.verifiedAt ?? 0));
+  return mine.find(isVerifiedReward) ?? mine[0] ?? null;
+}
+
 // GET /api/house-winner/claim?address=0x… → what the button should show.
 export async function GET(req: NextRequest) {
   const address = req.nextUrl.searchParams.get("address")?.toLowerCase();
   if (!address || !/^0x[0-9a-f]{40}$/.test(address)) {
     return NextResponse.json({ error: "Invalid address" }, { status: 400 });
   }
-  const [record, claimed, spent] = await Promise.all([
+  const isMiniPay = req.nextUrl.searchParams.get("minipay") === "1" || /MiniPay/i.test(req.headers.get("user-agent") ?? "");
+  const [record, claimed, spent, bountyRecord, bountyClaimed, bountyPaid] = await Promise.all([
     rewardFor(address),
     redis.get<{ txHash?: string }>(houseClaimKey(address)).catch(() => null),
     redis.get<number>(HOUSE_SPEND_CENTS_KEY).catch(() => 0),
+    bountyRecordFor(address),
+    redis.get<{ txHash?: string }>(houseBountyClaimKey(address)).catch(() => null),
+    redis.get<number>(HOUSE_BOUNTY_PAID_KEY).catch(() => 0),
   ]);
   const state = claimableState({
     record, alreadyClaimed: !!claimed, spentCents: Number(spent) || 0,
+  });
+  const bounty = bountyClaimableState({
+    record: bountyRecord, alreadyClaimed: !!bountyClaimed, paidGdollar: Number(bountyPaid) || 0, isMiniPay,
   });
   return NextResponse.json({
     ...state,
     rewardUsd: REWARD_USD,
     txHash: (claimed as { txHash?: string } | null)?.txHash ?? null,
+    // Never sent to MiniPay: G$ must not appear there.
+    bounty: isMiniPay ? null : {
+      ...bounty,
+      amountGdollar: HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR,
+      txHash: (bountyClaimed as { txHash?: string } | null)?.txHash ?? null,
+    },
   });
 }
 
@@ -100,6 +126,13 @@ export async function POST(req: NextRequest) {
   if (!signed) {
     return NextResponse.json({ error: "Signature required to claim." }, { status: 401 });
   }
+
+  // The G$ bounty is its own prize with its own key and pot. Chosen explicitly,
+  // or by default whenever the wallet has an unclaimed bounty win.
+  const bountyRecord = await bountyRecordFor(address);
+  const bountyAlreadyClaimed = !!(await redis.get(houseBountyClaimKey(address)).catch(() => null));
+  const wantsBounty = body.prize === "bounty" || (body.prize !== "cash" && !!bountyRecord && !bountyAlreadyClaimed);
+  if (wantsBounty) return claimBounty(address, bountyRecord, bountyAlreadyClaimed, body.isMiniPay === true || /MiniPay/i.test(req.headers.get("user-agent") ?? ""));
 
   const [record, spentBefore] = await Promise.all([
     rewardFor(address),
@@ -205,5 +238,71 @@ export async function POST(req: NextRequest) {
       { error: e instanceof Error ? e.message : "Could not send your prize right now." },
       { status: 500 },
     );
+  }
+}
+
+async function claimBounty(address: string, record: RewardRecordLike | null, alreadyClaimed: boolean, isMiniPay: boolean) {
+  const paidBefore = Number(await redis.get<number>(HOUSE_BOUNTY_PAID_KEY).catch(() => 0)) || 0;
+  const state = bountyClaimableState({ record, alreadyClaimed, paidGdollar: paidBefore, isMiniPay });
+  if (!state.claimable) {
+    const messages: Record<string, string> = {
+      "no-win": "No bounty win found for this wallet.",
+      "pending-review": "Your win is still being verified. You'll be able to claim once it's confirmed.",
+      "pool-empty": "The House Boss bounty has been fully claimed.",
+      "minipay": "This prize can't be claimed here.",
+      "already-claimed": "You've already claimed your bounty share.",
+    };
+    return NextResponse.json({ error: messages[state.reason], reason: state.reason }, { status: 409 });
+  }
+
+  const amount = HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR;
+  const reserved = await redis.set(houseBountyClaimKey(address), "pending", { nx: true, ex: HOUSE_CLAIM_TTL_SECONDS });
+  if (!reserved) {
+    return NextResponse.json({ error: "You've already claimed your bounty share." }, { status: 409 });
+  }
+
+  const release = async () => {
+    await redis.incrby(HOUSE_BOUNTY_PAID_KEY, -amount).catch(() => {});
+    await redis.del(houseBountyClaimKey(address)).catch(() => {});
+  };
+  let broadcastTx: `0x${string}` | null = null;
+  try {
+    // Increment first, roll back on overshoot, so two claims can't both see room.
+    const paidAfter = await redis.incrby(HOUSE_BOUNTY_PAID_KEY, amount);
+    if (paidAfter > HOUSE_BOSS_BOUNTY_POOL_GDOLLAR_CAP) {
+      await release();
+      return NextResponse.json({ error: "The House Boss bounty has been fully claimed." }, { status: 409 });
+    }
+    const key = process.env.TREASURY_PRIVATE_KEY;
+    if (!key) {
+      await release();
+      return NextResponse.json({ error: "Payouts are temporarily unavailable." }, { status: 503 });
+    }
+    const token = PAYOUT_TOKENS.gdollar;
+    const account = privateKeyToAccount((key.startsWith("0x") ? key : `0x${key}`) as `0x${string}`);
+    const publicClient = createPublicClient({ chain: celo, transport: http("https://forno.celo.org") });
+    const walletClient = createWalletClient({ account, chain: celo, transport: http("https://forno.celo.org") });
+    const value = parseUnits(String(amount), token.decimals);
+    const balance = await publicClient.readContract({
+      address: token.address, abi: ERC20_ABI, functionName: "balanceOf", args: [account.address],
+    });
+    if (balance < value) {
+      await release();
+      return NextResponse.json({ error: "The prize pot is topping up — please try again shortly." }, { status: 503 });
+    }
+    const { request } = await publicClient.simulateContract({
+      account, address: token.address, abi: ERC20_ABI, functionName: "transfer", args: [address as `0x${string}`, value],
+    });
+    const txHash = await walletClient.writeContract(request);
+    broadcastTx = txHash;
+    await redis.set(houseBountyClaimKey(address), { txHash, currency: "gdollar", amountTokens: amount, at: Date.now() }, { ex: HOUSE_CLAIM_TTL_SECONDS });
+    return NextResponse.json({ ok: true, txHash, currency: "gdollar", amountTokens: amount });
+  } catch (e) {
+    if (broadcastTx) {
+      await redis.set(houseBountyClaimKey(address), { txHash: broadcastTx, amountTokens: amount, at: Date.now() }, { ex: HOUSE_CLAIM_TTL_SECONDS }).catch(() => {});
+      return NextResponse.json({ ok: true, txHash: broadcastTx, currency: "gdollar", amountTokens: amount });
+    }
+    await release();
+    return NextResponse.json({ error: e instanceof Error ? e.message : "Could not send your prize right now." }, { status: 500 });
   }
 }

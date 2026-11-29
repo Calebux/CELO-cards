@@ -64,6 +64,8 @@ export type HouseWinnerRewardActivity = {
   opponentCharacterId: string;
   rewardCode: string;
   rewardUsd: number;
+  /** Entered the G$ House Boss bounty (web wins from 2026-11-29). */
+  rewardGdollar?: number;
   verifiedAt: number;
   // "pending" = win recorded from (forgeable) VS House telemetry but not yet
   // manually verified; only "verified" rewards carry a real redeemable code

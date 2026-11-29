@@ -4,6 +4,7 @@ import { redis, isRedisConfigured } from "../../../../lib/redis";
 import { CARDS, CHARACTERS, Card } from "../../../../lib/gameData";
 import { generateAIOrder, resolveRound, AIRoundContext, RoundOptions } from "../../../../lib/combatEngine";
 import { recordMatchResult, recordPlayerMatchOutcome, recordMatchHistory } from "../../../../lib/leaderboard";
+import { recordWeeklyMatch } from "../../../../lib/weeklyLadder";
 import { recordBountyPoints } from "../../../../lib/bounty";
 import { bountyDayUTC, bountyWinsPerDay } from "../../../../lib/bountyConfig";
 import { admitGame } from "../../../../lib/gameAdmission";
@@ -327,6 +328,7 @@ export async function POST(req: NextRequest) {
       // Server-authoritative daily/streak progression (M-07) — drives challenges
       // and achievements from the computed outcome, not client-reported stats.
       await recordPlayerMatchOutcome(addr, playerWon).catch(() => {});
+      await recordWeeklyMatch({ address: addr, name: sanitizedPlayerName, won: playerWon, points: pointsEarned }).catch(() => {});
       await recordMatchHistory(addr, { id: matchId, date: new Date().toISOString(), playerCharId: playerChar.id,
         opponentCharId: opponentChar.id, outcome: playerWon ? "win" : "loss", pointsEarned,
         playerRoundsWon: state.playerRoundsWon, opponentRoundsWon: state.opponentRoundsWon }).catch(() => {});

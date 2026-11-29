@@ -27,16 +27,17 @@ export function PortraitRewards() {
   const board = usePortraitResource<{ paused: boolean; resumesOn: string | null; minPointsToWin: number; day: string; standings: BountyStanding[]; careerPoints: number; you: { points: number; rank: number | null } | null }>("/api/bounty?limit=10");
   const [day, setDay] = useState("");
   const bounty = usePortraitResource<{ day: string; closed: boolean; usd: number; alreadyClaimed: boolean; txHash: string | null }>(`/api/bounty/claim${day ? `?day=${day}` : ""}`);
-  const house = usePortraitResource<ClaimableState & { rewardUsd: number; txHash: string | null }>("/api/house-winner/claim");
+  const house = usePortraitResource<ClaimableState & { rewardUsd: number; txHash: string | null; bounty: null | { claimable: boolean; reason?: string; amountGdollar: number; txHash: string | null } }>(`/api/house-winner/claim${account.miniPay ? "?minipay=1" : ""}`);
   const locked = useRef(false);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
-  const claim = async (kind: "bounty" | "house" | "welcome" | "login") => {
+  const claim = async (kind: "bounty" | "house" | "houseBounty" | "welcome" | "login") => {
     if (locked.current || !account.address || !account.serviceReady) return;
     locked.current = true; setBusy(kind); setMessage("");
     try {
-      const path = kind === "bounty" ? "/api/bounty/claim" : kind === "house" ? "/api/house-winner/claim" : kind === "welcome" ? "/api/welcome-bonus" : "/api/daily-reward";
-      const result = await portraitRequest<{ txHash?: string; verified?: boolean; alreadySent?: boolean; claimed?: boolean; sent?: boolean }>(path, { address: account.address, day: bounty.data?.day, minipay: account.miniPay, isMiniPay: account.miniPay });
+      const path = kind === "bounty" ? "/api/bounty/claim" : kind === "house" || kind === "houseBounty" ? "/api/house-winner/claim" : kind === "welcome" ? "/api/welcome-bonus" : "/api/daily-reward";
+      const prize = kind === "houseBounty" ? "bounty" : kind === "house" ? "cash" : undefined;
+      const result = await portraitRequest<{ txHash?: string; verified?: boolean; alreadySent?: boolean; claimed?: boolean; sent?: boolean }>(path, { address: account.address, day: bounty.data?.day, minipay: account.miniPay, isMiniPay: account.miniPay, ...(prize ? { prize } : {}) });
       setMessage(result.txHash ? "Reward sent. Refresh your wallet balance to see it." : result.alreadySent || result.claimed ? "You have already received this reward." : result.verified === false ? "Complete GoodDollar verification to qualify for the welcome reward." : result.sent ? "Welcome reward sent." : "Claim received. Refresh the reward status before trying again.");
     } catch (e) { setMessage(e instanceof Error ? e.message : "Couldn’t confirm your reward. Refresh its status before retrying."); }
     finally {
@@ -62,6 +63,15 @@ export function PortraitRewards() {
       {bounty.data && <><p>{bounty.data.day} · {bounty.data.alreadyClaimed ? "Already claimed" : !bounty.data.closed ? "Day still in progress" : bounty.data.usd > 0 ? `$${bounty.data.usd.toFixed(2)} earned · paid in ${account.miniPay ? "USDT" : "G$"}` : "No prize earned for this day"}</p>{tx(bounty.data.txHash)}<button className={`${s.action} ${s.primary}`} disabled={!!busy || bounty.isFetching || !bounty.data.closed || bounty.data.alreadyClaimed || bounty.data.usd <= 0} onClick={() => void claim("bounty")}>{busy === "bounty" ? "CLAIMING…" : "CLAIM BOUNTY"}</button></>}
     </section>
     <section className={s.panel}><h2>HOUSE PRIZE</h2><ResourceError error={house.error} retry={house.refetch} />{house.isPending && <p>Checking House result…</p>}{house.data && <><p>{house.data.claimable ? `$${house.data.rewardUsd} earned · paid in ${account.miniPay ? "USDT" : "G$"}` : reasons[house.data.reason]}</p>{tx(house.data.txHash)}{house.data.claimable && <button className={`${s.action} ${s.primary}`} disabled={!!busy || house.isFetching} onClick={() => void claim("house")}>{busy === "house" ? "CLAIMING…" : "CLAIM HOUSE PRIZE"}</button>}</>}</section>
+    {!account.miniPay && house.data?.bounty && <section className={s.panel}><h2>HOUSE BOSS BOUNTY · 150,000 G$</h2>
+      <p>{house.data.bounty.reason === "already-claimed" || house.data.bounty.txHash ? `Your ${house.data.bounty.amountGdollar.toLocaleString("en-US")} G$ share has been paid.`
+        : house.data.bounty.claimable ? `${house.data.bounty.amountGdollar.toLocaleString("en-US")} G$ share ready to claim.`
+        : house.data.bounty.reason === "pending-review" ? "Your bounty win is recorded and awaiting review."
+        : house.data.bounty.reason === "pool-empty" ? "The bounty has been fully claimed."
+        : `Clear the Upper Chamber on Hard without a rematch for a ${house.data.bounty.amountGdollar.toLocaleString("en-US")} G$ share. 10 shares, first come first served.`}</p>
+      {tx(house.data.bounty.txHash)}
+      {house.data.bounty.claimable && <button className={`${s.action} ${s.primary}`} disabled={!!busy || house.isFetching} onClick={() => void claim("houseBounty")}>{busy === "houseBounty" ? "CLAIMING…" : "CLAIM BOUNTY SHARE"}</button>}
+    </section>}
     {!account.miniPay && <section className={s.panel}><h2>PLAYER BONUSES</h2><p className={s.notice}>Verified web players can check their one-time welcome bonus and daily login reward. These are separate from your daily GoodDollar claim.</p><div className={s.stack}><button className={s.action} disabled={!!busy || !account.verified} onClick={() => void claim("welcome")}>CHECK WELCOME BONUS</button><button className={s.action} disabled={!!busy || !account.verified} onClick={() => void claim("login")}>COLLECT DAILY LOGIN REWARD</button></div></section>}
     {message && <p role="status" className={s.notice}>{message}</p>}
   </ServiceGate>;

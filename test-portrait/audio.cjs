@@ -7,9 +7,21 @@ const base = process.env.PORTRAIT_BASE_URL || 'http://localhost:3001';
   let page;
   const errors = [], failedAssets = [];
   try {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+    // Test one compiled page; unrelated dev-server refresh messages must not
+    // reload the document in the middle of an audio sequence.
+    await context.routeWebSocket('**/_next/**', socket => socket.close());
     await context.addInitScript(() => {
       window.arenaEvents = [];
+      window.touchEvents = [];
+      window.audioMasters = [];
+      const oscillatorStart = OscillatorNode.prototype.start;
+      OscillatorNode.prototype.start = function (at = 0) { window.touchEvents.push({ at }); return oscillatorStart.call(this, at); };
+      const connect = AudioNode.prototype.connect;
+      AudioNode.prototype.connect = function (destination, ...args) {
+        if (this instanceof GainNode && destination instanceof AudioDestinationNode) window.audioMasters.push(this);
+        return connect.call(this, destination, ...args);
+      };
       const bytes = new WeakMap(), buffers = new WeakMap();
       const read = Response.prototype.arrayBuffer;
       Response.prototype.arrayBuffer = async function () { const data = await read.call(this); bytes.set(data, this.url.split('/').pop()); return data; };
@@ -43,6 +55,25 @@ const base = process.env.PORTRAIT_BASE_URL || 'http://localhost:3001';
     await page.goto(base + '/portrait', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.getByRole('heading', { name: 'ENTER THE ARENA' }).waitFor();
     assert.deepEqual(await events(), [], 'No arena autoplay');
+    await page.getByRole('heading', { name: 'ENTER THE ARENA' }).tap();
+    await page.waitForFunction(() => window.arenaEvents.some(e => e.type === 'start' && e.name === 'welcome-anime-v1.mp3' && e.loop));
+    assert.equal(await page.evaluate(() => window.touchEvents.length), 0, 'Background touches unlock welcome music without a button cue');
+    // Pointer feedback happens on contact, before release / click, exactly once.
+    const box = await button('Play').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    assert.equal(await page.evaluate(() => window.touchEvents.length), 2, 'Touch immediately schedules the two-tone cue');
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => window.touchEvents.length), 2, 'Click does not duplicate pointer feedback');
+    await button('Go back').click();
+    const beforeKey = await page.evaluate(() => window.touchEvents.length);
+    await button('Play').focus(); await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => window.touchEvents.length), beforeKey + 2, 'Keyboard activation gets one cue');
+    await button('Go back').click();
+    await page.evaluate(() => { localStorage.setItem('ao-sound', JSON.stringify({muted:false,volume:.25})); window.dispatchEvent(new Event('ao-sound-change')); });
+    await page.waitForTimeout(120);
+    assert(await page.evaluate(() => window.audioMasters.length === 1 && Math.abs(window.audioMasters[0].gain.value - .25) < .001), 'All portrait audio uses one volume-controlled master');
+    await page.evaluate(() => { localStorage.setItem('ao-sound', JSON.stringify({muted:false,volume:1})); window.dispatchEvent(new Event('ao-sound-change')); });
     await enter(); await waitVoice('choose');
     // CDN requests finish independently; the longer music file may decode
     // after the short announcement on a cold production connection.
@@ -69,11 +100,17 @@ const base = process.env.PORTRAIT_BASE_URL || 'http://localhost:3001';
     await reset();
     await page.evaluate(() => { localStorage.setItem('ao-sound', JSON.stringify({muted:true,volume:1})); window.dispatchEvent(new Event('ao-sound-change')); });
     await page.waitForTimeout(100);
+    assert(await page.evaluate(() => window.audioMasters[0].gain.value < .002), 'Mute silences taps, voices and effects at the master');
     assert((await events()).some(e => e.type === 'stop' && e.name === 'arena-pulse.mp3'), 'Mute stops background music');
     await reset(); await button('Build your order').click(); await button('Go back').click(); await page.waitForTimeout(500);
     assert(!(await events()).some(e => e.type === 'start'), 'Muted reveal stays silent');
     assert.deepEqual(errors, []);
-    console.log('PASS: actual audio assets decode; all fighter names, ordered versus, loop, late-load cancellation, advance cancellation, saved mute and no autoplay. Headless audio scheduling only; physical listening remains a user review.');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: 'ENTER THE ARENA' }).waitFor();
+    await button('Play').click(); await page.waitForTimeout(300);
+    assert.deepEqual(await events(), [], 'Saved mute survives reload');
+    assert.equal(await page.evaluate(() => window.touchEvents.length), 0, 'Saved mute also silences touch cues');
+    console.log('PASS: welcome theme, immediate touch and keyboard feedback, no duplicate cue, shared volume, fighter names, ordered versus, loop, late-load cancellation, advance cancellation, saved mute and no autoplay. Headless audio scheduling only; physical listening remains a user review.');
   } catch (error) {
     console.error({ errors, failedAssets, screen: await page?.locator('body').innerText().catch(() => 'Unavailable') });
     await page?.screenshot({ path: '/tmp/portrait-audio-failure.png' }).catch(() => {});

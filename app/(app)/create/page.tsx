@@ -40,6 +40,10 @@ function toStoreMode(matchType: MatchType): MatchMode {
 // Multipliers mirror DIFFICULTY_POINT_MULTIPLIER in app/lib/houseDifficulty.ts.
 // Keep them in step — a picker that promises points the server will not pay is
 // the same silent-rule problem as an invisible daily cap.
+// Height of the mode-options slot under the description: fits VS House's
+// difficulty picker, its hint line and the pass/free-match status.
+const MODE_SLOT_HEIGHT = 200;
+
 const DIFFICULTIES: readonly { value: 0 | 1 | 2; label: string; multiplier: string; color: string }[] = [
   { value: 0, label: "Easy",     multiplier: "0.5× pts", color: "#4ade80" },
   { value: 1, label: "Moderate", multiplier: "1.5× pts", color: "#fbbf24" },
@@ -464,13 +468,16 @@ export default function CreateMatch() {
           right: 0,
           bottom: `calc(${safeBottom} + ${isShortLandscape ? 8 : 0}px)`,
           display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          paddingTop: isShortLandscape ? 2 : 12,
+          // margin:auto on the panel centres it when it fits and top-aligns it
+          // when it doesn't, so nothing is ever clipped above the header. The
+          // area scrolls as a last resort on very short screens.
+          overflowY: "auto",
+          paddingTop: isShortLandscape ? 2 : 8,
+          paddingBottom: 8,
         }}>
 
           {/* Panel */}
-          <div style={{ position: "relative", width: isCompactPhone ? 520 : 560 }}>
+          <div style={{ position: "relative", width: isCompactPhone ? 520 : 560, margin: "auto" }}>
 
             {/* Corner accents */}
             {[
@@ -488,29 +495,29 @@ export default function CreateMatch() {
               {/* Scanline */}
               <div style={{ height: 2, background: "linear-gradient(90deg, transparent, #56a4cb, transparent)" }} />
 
-              <div style={{ padding: "42px 46px 46px" }}>
+              <div style={{ padding: "26px 40px 26px" }}>
 
                 {/* Heading */}
-                <div style={{ textAlign: "center", marginBottom: 36 }}>
+                <div style={{ textAlign: "center", marginBottom: 20 }}>
                   <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: 4, color: "#56a4cb", textTransform: "uppercase", marginBottom: 8 }}>MATCH SETUP</div>
-                  <h2 style={{ fontSize: 34, fontWeight: 900, color: "#f1f5f9", textTransform: "uppercase", letterSpacing: -1.2, margin: 0, lineHeight: 1 }}>
+                  <h2 style={{ fontSize: 30, fontWeight: 900, color: "#f1f5f9", textTransform: "uppercase", letterSpacing: -1.2, margin: 0, lineHeight: 1 }}>
                     SELECT MATCH TYPE
                   </h2>
                 </div>
 
                 {/* Match type cards */}
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 14, marginBottom: 28 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 14, marginBottom: 18 }}>
                   {MATCH_TYPES.map((mt) => {
                     const comingSoon = (isMp && mt.key !== "vshouse") || (mt.key === "wager" && !WAGERS_ENABLED);
                     const active = matchType === mt.key && !comingSoon;
                     return (
-                      <div key={mt.key} style={{ flex: 1, position: "relative" }}>
+                      <div key={mt.key} style={{ flex: 1, position: "relative", display: "flex" }}>
                         {comingSoon ? (
-                          <div style={{ position: "absolute", top: -11, left: "50%", transform: "translateX(-50%)", background: "#475569", borderRadius: 3, padding: "3px 9px", zIndex: 2 }}>
+                          <div style={{ position: "absolute", top: -11, left: "50%", transform: "translateX(-50%)", background: "#475569", borderRadius: 3, padding: "3px 9px", zIndex: 2, whiteSpace: "nowrap" }}>
                             <span style={{ fontSize: 8, fontWeight: 800, color: "#fff", letterSpacing: 1, textTransform: "uppercase" }}>COMING SOON</span>
                           </div>
                         ) : mt.badge ? (
-                          <div style={{ position: "absolute", top: -11, left: "50%", transform: "translateX(-50%)", background: mt.color, borderRadius: 3, padding: "3px 9px", zIndex: 2 }}>
+                          <div style={{ position: "absolute", top: -11, left: "50%", transform: "translateX(-50%)", background: mt.color, borderRadius: 3, padding: "3px 9px", zIndex: 2, whiteSpace: "nowrap" }}>
                             <span style={{ fontSize: 8, fontWeight: 800, color: "#000", letterSpacing: 1, textTransform: "uppercase" }}>{mt.badge}</span>
                           </div>
                         ) : null}
@@ -518,7 +525,10 @@ export default function CreateMatch() {
                           onClick={() => !comingSoon && setMatchType(mt.key)}
                           disabled={comingSoon}
                           style={{
-                            width: "100%", minHeight: 146, padding: "24px 14px 20px",
+                            // Grows with its text; the grid row stretches all four
+                            // to the tallest, so they always match.
+                            width: "100%", minHeight: 124, padding: "16px 6px 12px",
+                            display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
                             background: active ? `${mt.color}1e` : "rgba(255,255,255,0.03)",
                             border: active ? `1.5px solid ${mt.color}` : "1.5px solid rgba(255,255,255,0.08)",
                             borderRadius: 8, cursor: comingSoon ? "not-allowed" : "pointer", fontFamily: "inherit",
@@ -528,9 +538,9 @@ export default function CreateMatch() {
                             opacity: comingSoon ? 0.4 : 1,
                           }}
                         >
-                          <span className="material-icons" style={{ fontSize: isCompactPhone ? 38 : 32, color: active ? mt.color : "#6b7280", display: "block", marginBottom: 10 }}>{mt.icon}</span>
-                          <div style={{ fontSize: isCompactPhone ? 15 : 14, fontWeight: 800, color: active ? "#f1f5f9" : "#9ca3af", letterSpacing: 1.6, textTransform: "uppercase", marginBottom: 4 }}>{mt.label}</div>
-                          <div style={{ fontSize: isCompactPhone ? 11 : 10, color: active ? mt.color : "#6b7280", fontWeight: 600, letterSpacing: 0.6, textTransform: "uppercase" }}>{mt.sub}</div>
+                          <span className="material-icons" style={{ fontSize: isCompactPhone ? 34 : 30, color: active ? mt.color : "#6b7280", display: "block", marginBottom: 8 }}>{mt.icon}</span>
+                          <div style={{ fontSize: isCompactPhone ? 14 : 13, fontWeight: 800, color: active ? "#f1f5f9" : "#9ca3af", letterSpacing: 0.8, textTransform: "uppercase", marginBottom: 4, whiteSpace: "nowrap" }}>{mt.label}</div>
+                          <div style={{ fontSize: isCompactPhone ? 11 : 10, color: active ? mt.color : "#6b7280", fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", lineHeight: 1.3 }}>{mt.sub}</div>
                           {mt.subSecondary && (
                             <div style={{ fontSize: isCompactPhone ? 10 : 9, color: active ? `${mt.color}cc` : "#6b7280", fontWeight: 500, letterSpacing: 0.4, textTransform: "uppercase", marginTop: 3 }}>
                               {mt.subSecondary}
@@ -543,14 +553,18 @@ export default function CreateMatch() {
                 </div>
 
                 {/* Description of selected type */}
-                <div style={{ marginBottom: matchType === "ranked" ? 10 : matchType === "vshouse" ? 16 : 28, padding: "12px 16px", background: `rgba(${selected.color === "#56a4cb" ? "86,164,203" : selected.color === "#f59e0b" ? "245,158,11" : "168,85,247"},0.06)`, border: `1px solid ${selected.color}30`, borderRadius: 6 }}>
+                <div style={{ marginBottom: 14, padding: "10px 16px", minHeight: 64, display: "flex", alignItems: "center", background: `rgba(${selected.color === "#56a4cb" ? "86,164,203" : selected.color === "#f59e0b" ? "245,158,11" : "168,85,247"},0.06)`, border: `1px solid ${selected.color}30`, borderRadius: 6 }}>
                   <p style={{ fontSize: isCompactPhone ? 13 : 12, color: "#9ca3af", lineHeight: 1.7, margin: 0 }}>{selected.desc}</p>
                 </div>
 
+                {/* Mode options slot. Fixed height, so switching mode never moves
+                    the Create button or changes the panel's size — VS House has
+                    the most here (difficulty + hint + pass status). */}
+                <div style={{ minHeight: MODE_SLOT_HEIGHT, display: "flex", flexDirection: "column", gap: 12, marginBottom: 14 }}>
                 {/* Difficulty — VS House only. Locked in when the match starts;
                     the multiplier applies to the points that feed the daily bounty. */}
                 {matchType === "vshouse" && (
-                  <div style={{ marginBottom: 16 }}>
+                  <div>
                     <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 8 }}>
                       <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: 2, color: "#6b7280", textTransform: "uppercase" }}>Difficulty</span>
                       <span style={{ fontSize: 10, color: "#475569", letterSpacing: 0.5 }}>harder boss, more points</span>
@@ -593,7 +607,8 @@ export default function CreateMatch() {
                         );
                       })}
                     </div>
-                    {maxDifficulty < 2 && (
+                    {/* One hint at a time, so the slot height holds. */}
+                    {maxDifficulty < 2 && aiDifficulty !== 0 && (
                       <p style={{ margin: "8px 0 0", fontSize: 10, lineHeight: 1.6, color: "#64748b", letterSpacing: 0.3 }}>
                         <span style={{ color: "#a855f7", fontWeight: 700 }}>Hard</span> is unlocked by owning{" "}
                         {PREMIUM_CARDS_FOR_HARD === 1 ? "a black market card" : `${PREMIUM_CARDS_FOR_HARD} black market cards`}.
@@ -633,7 +648,7 @@ export default function CreateMatch() {
                 {/* Season Pass / Free Games callout */}
                 {(matchType === "ranked" || matchType === "vshouse") && hasSeasonPass && (
                   <div style={{
-                    marginBottom: 20, display: "flex", alignItems: "center", gap: 8,
+                    display: "flex", alignItems: "center", gap: 8,
                     padding: "8px 14px",
                     background: "rgba(74,222,128,0.06)",
                     border: "1px solid rgba(74,222,128,0.3)", borderRadius: 6,
@@ -647,7 +662,7 @@ export default function CreateMatch() {
                 )}
                 {(matchType === "ranked" || matchType === "vshouse") && !hasSeasonPass && freeGamesLeft > 0 && (
                   <div style={{
-                    marginBottom: 20, display: "flex", alignItems: "center", gap: 8,
+                    display: "flex", alignItems: "center", gap: 8,
                     padding: "8px 14px",
                     background: "rgba(74,222,128,0.06)",
                     border: "1px solid rgba(74,222,128,0.3)", borderRadius: 6,
@@ -663,7 +678,7 @@ export default function CreateMatch() {
                 )}
                 {(matchType === "ranked" || matchType === "vshouse") && !hasSeasonPass && freeGamesLeft <= 0 && (
                   <div style={{
-                    marginBottom: 20, display: "flex", alignItems: "center", justifyContent: "space-between",
+                    display: "flex", alignItems: "center", justifyContent: "space-between",
                     padding: "10px 14px",
                     background: "linear-gradient(135deg, rgba(40,28,5,0.6), rgba(60,45,0,0.4))",
                     border: "1px solid rgba(251,204,92,0.35)", borderRadius: 6,
@@ -690,6 +705,8 @@ export default function CreateMatch() {
                     </button>
                   </div>
                 )}
+
+                </div>
 
                 {/* Create/Find Match button */}
                 {(
@@ -785,7 +802,7 @@ export default function CreateMatch() {
                   )
                 )}
 
-                <p style={{ fontSize: 10, color: address ? "#475569" : "#56a4cb", textAlign: "center", marginTop: 15, letterSpacing: 1, textTransform: "uppercase" }}>
+                <p style={{ fontSize: 10, color: address ? "#475569" : "#56a4cb", textAlign: "center", marginTop: 10, marginBottom: 0, letterSpacing: 1, textTransform: "uppercase" }}>
                   {address
                     ? matchType === "ranked"
                       ? "Find a random player or invite a friend via Match ID"
@@ -802,7 +819,7 @@ export default function CreateMatch() {
             </div>
 
             {/* Stats row */}
-            <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
+            <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
               <div style={{ flex: 1, textAlign: "center", padding: "10px 0", background: "rgba(255,255,255,0.02)", border: "1px solid rgba(86,164,203,0.15)", borderRadius: 6 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 5, marginBottom: 3 }}>
                   <div style={{ width: 5, height: 5, borderRadius: "50%", background: "#4ade80", boxShadow: "0 0 5px #4ade80", animation: "pulse 2s ease-in-out infinite" }} />

@@ -8,6 +8,7 @@ import { useMiniPayMode } from './lib/premiumPayments';
 import { parkReferralFromUrl } from './lib/referralPark';
 import { DESIGN_W, DESIGN_H } from './lib/designConstants';
 import { GameLoadingScreen } from './components/GameLoadingScreen';
+import { formatBountyGdollar, houseBossBountyLive, HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR, HOUSE_BOSS_BOUNTY_POOL_GDOLLAR, HOUSE_BOSS_BOUNTY_WINNERS, HOUSE_BOSS_POINTS } from './lib/houseRewardConfig';
 import { useGameStore } from './lib/gameStore';
 import { hasWeb3AuthSessionHint, setWeb3AuthResuming } from './lib/web3authSession';
 import { BOUNTY_MIN_POINTS_TO_WIN, BOUNTY_PARTICIPATION_POOL_USD, BOUNTY_POOL_USD, bountyCampaignFor, bountyCampaignLastDay, bountyDaysLeftInCampaign, bountyIsFinalPayingDay, bountyPausedOn, formatBountyShortDay } from './lib/bountyConfig';
@@ -38,12 +39,15 @@ export default function ActionOrderLandingPage() {
   const [LandingSeasonPassButtonComponent, setLandingSeasonPassButtonComponent] = useState<LandingSeasonPassButtonComponent | null>(null);
   const [showHowToPlay, setShowHowToPlay] = useState(false);
   const [howToPlayVariant, setHowToPlayVariant] = useState<"quickstart" | "full">("full");
-  // Kept in step with the House Event page, which shows `${poolPrizeUsd ?? 100}
-  // USDT`. This said "431,000 G$" — stale, and GoodDollar cannot appear in the
-  // MiniPay Mini App, where this banner renders too.
-  const tournamentPrizeDisplay = "100 USDT";
-  const tournamentPrizeLabel = "POOL PRIZE";
-  const tournamentRewardCopy = "Beat our House AI on HARD in the full 5/5 streak to claim from the 100 USDT pool prize.";
+  // The House Boss cash prize is paused; what runs now is the 150,000 G$
+  // bounty, web only. G$ must never appear in MiniPay, so the Mini App shows
+  // the points the boss is worth instead of a prize it can't pay there.
+  const bountyOn = houseBossBountyLive() && !isMp;
+  const tournamentPrizeDisplay = bountyOn ? formatBountyGdollar(HOUSE_BOSS_BOUNTY_POOL_GDOLLAR) : `${HOUSE_BOSS_POINTS.toLocaleString("en-US")} PTS`;
+  const tournamentPrizeLabel = bountyOn ? "BOUNTY" : "CLEAN RUN";
+  const tournamentRewardCopy = bountyOn
+    ? `Beat the House Boss on HARD — a clean 5/5 streak — for a ${formatBountyGdollar(HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR)} share of the ${formatBountyGdollar(HOUSE_BOSS_BOUNTY_POOL_GDOLLAR)} bounty. ${HOUSE_BOSS_BOUNTY_WINNERS} shares, first come first served.`
+    : `Beat our House AI on HARD in the full 5/5 streak for ${HOUSE_BOSS_POINTS.toLocaleString("en-US")} points.`;
 
   // The current bounty campaign's last paying day, e.g. "Sep 4". Read once here
   // rather than inline so the banner does not recompute it on every render.

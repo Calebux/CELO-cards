@@ -21,6 +21,7 @@ import {
 } from "../../../lib/redis";
 import { redis } from "../../../lib/redis";
 import { recordMatchResult, recordMatchHistory, recordPlayerMatchOutcome } from "../../../lib/leaderboard";
+import { recordWeeklyMatch } from "../../../lib/weeklyLadder";
 import { recordBountyPoints } from "../../../lib/bounty";
 import { withMatchLock } from "../../../lib/matchLock";
 import { MultiplayerMode, isRankedMultiplayerMode } from "../../../lib/matchmaking";
@@ -174,6 +175,8 @@ function flipPerspective(slots: SlotResult[]): SlotResult[] {
     opponentAttunementBoosted: s.playerAttunementBoosted,
     playerEffectivePriority: s.opponentEffectivePriority,
     opponentEffectivePriority: s.playerEffectivePriority,
+    playerUltimate: s.opponentUltimate,
+    opponentUltimate: s.playerUltimate,
   }));
 }
 
@@ -1055,6 +1058,12 @@ async function patchImpl(req: NextRequest, ctx: Ctx) {
           pointsEarned: hostWon ? 150 : 25,
           leaderboard: "ranked",
         });
+        await recordWeeklyMatch({
+          address: m.host.address,
+          name: m.host.playerName || null,
+          won: hostWon,
+          points: hostWon ? 150 : 25,
+        }).catch(() => {});
       }
       if (m.host.address && m.host.charId && m.joiner.charId) {
         await recordMatchHistory(m.host.address, {
@@ -1076,6 +1085,12 @@ async function patchImpl(req: NextRequest, ctx: Ctx) {
           pointsEarned: !hostWon ? 150 : 25,
           leaderboard: "ranked",
         });
+        await recordWeeklyMatch({
+          address: m.joiner.address,
+          name: m.joiner.playerName || null,
+          won: !hostWon,
+          points: !hostWon ? 150 : 25,
+        }).catch(() => {});
       }
       if (m.joiner.address && m.joiner.charId && m.host.charId) {
         await recordMatchHistory(m.joiner.address, {

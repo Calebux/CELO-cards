@@ -11,7 +11,15 @@ import {
 import { sanitizePlayerName } from "../../lib/rateLimit";
 import { HOUSE_AUTO_REWARDS_ENABLED } from "../../lib/houseConfig";
 import { classifyBossRun, houseBossPoints, type ChamberFight } from "../../lib/houseBossRun";
-import { houseBossCashPaused } from "../../lib/houseRewardConfig";
+import {
+  formatBountyGdollar,
+  houseBossBountyLive,
+  houseBossCashPaused,
+  HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR,
+  HOUSE_BOSS_BOUNTY_POOL_GDOLLAR,
+  HOUSE_BOSS_BOUNTY_WINNERS,
+} from "../../lib/houseRewardConfig";
+import { HOUSE_BOUNTY_PAID_KEY } from "../../lib/houseReward";
 import { recordMatchResult } from "../../lib/leaderboard";
 import { createPublicClient, http } from "viem";
 import { celo } from "viem/chains";
@@ -35,6 +43,9 @@ const PENDING_MESSAGE =
 const POINTS_ONLY_MESSAGE =
   "House Boss cleared! Your points are on your total and the leaderboard. " +
   "The cash prize is paused right now — the challenge itself still stands.";
+const BOUNTY_PENDING_MESSAGE =
+  `House Boss cleared — you're in the running for the 150,000 G$ bounty! We check every win by hand; ` +
+  `once it's confirmed, a Claim button on the House Boss page pays your ${formatBountyGdollar(HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR)} share straight to your wallet.`;
 const RETRIED_MESSAGE =
   "Chamber cleared! You rematched the Boss to do it, so this run pays points " +
   "only — beat the Boss without a rematch to claim the full reward.";
@@ -128,6 +139,7 @@ export async function GET() {
       opponentCharacterId: reward.opponentCharacterId,
       rewardCode: reward.rewardCode,
       rewardUsd: reward.rewardUsd,
+      rewardGdollar: reward.rewardGdollar ?? 0,
       verifiedAt: reward.verifiedAt,
       status: "verified" as const,
     })),
@@ -142,6 +154,7 @@ export async function GET() {
       opponentCharacterId: reward.opponentCharacterId,
       rewardCode: null,
       rewardUsd: reward.rewardUsd,
+      rewardGdollar: reward.rewardGdollar ?? 0,
       verifiedAt: reward.verifiedAt,
       status: "pending" as const,
     })),
@@ -158,7 +171,17 @@ export async function GET() {
   // the pool has to reflect the money rather than the headcount.
   const claimedUsd = all.filter(isVerifiedReward).reduce((sum, reward) => sum + reward.rewardUsd, 0);
 
+  const bountyPaid = Number(await redis.get<number>(HOUSE_BOUNTY_PAID_KEY).catch(() => 0)) || 0;
+
   return NextResponse.json({
+    bounty: {
+      live: houseBossBountyLive(),
+      poolGdollar: HOUSE_BOSS_BOUNTY_POOL_GDOLLAR,
+      perWinnerGdollar: HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR,
+      winners: HOUSE_BOSS_BOUNTY_WINNERS,
+      paidGdollar: bountyPaid,
+      remainingGdollar: Math.max(0, HOUSE_BOSS_BOUNTY_POOL_GDOLLAR - bountyPaid),
+    },
     recentWinners: winners,
     totalWinners: verified.length,
     pendingWinners: pending.length,
@@ -314,6 +337,8 @@ export async function POST(req: NextRequest) {
   // during the pause carries rewardUsd 0, so the record is honest about what it
   // is worth and the claim endpoint has something concrete to refuse.
   const cashPaused = houseBossCashPaused();
+  // The G$ bounty is web only: G$ can't appear or be paid inside MiniPay.
+  const enteredBounty = houseBossBountyLive() && !miniPayClaim;
 
   const baseEntry = {
     matchId,
@@ -322,12 +347,17 @@ export async function POST(req: NextRequest) {
     playerCharacterId,
     opponentCharacterId,
     rewardUsd: cashPaused ? 0 : REWARD_USD,
+    ...(enteredBounty ? { rewardGdollar: HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR } : {}),
     verifiedAt: Date.now(),
   };
 
   // VS House telemetry isn't authenticated, so a "win" is forgeable. Unless
   // auto-rewards are explicitly enabled, record the claim as pending and issue
   // NO redeemable code — the prize is paid only after manual verification (M-07).
+  // Bounty wins are always reviewed by hand before they become claimable.
+  if (enteredBounty) {
+    return recordPending(rewardKey, baseEntry, BOUNTY_PENDING_MESSAGE, { pointsAwarded });
+  }
   if (cashPaused) {
     return recordPending(rewardKey, baseEntry, POINTS_ONLY_MESSAGE, { pointsAwarded });
   }

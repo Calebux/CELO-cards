@@ -15,11 +15,11 @@ import { HOUSE_BOSS_POINTS_CLEAN, HOUSE_BOSS_POINTS_RETRIED } from "../../lib/ho
 import { useVsHouseMatchRecorder } from "../../lib/bossEntry";
 import { Card, getArenaBackground, CHARACTERS } from "../../lib/gameData";
 import { SlotResult } from "../../lib/combatEngine";
-import { playSound, startBgMusic, stopBgMusic } from "../../lib/soundManager";
+import { playSound, stopBgMusic } from "../../lib/soundManager";
 import { formatUnits } from "viem";
 import { PAYOUT_AMOUNT, DUAL_WAGER_PAYOUT, DUAL_WAGER_PAYOUT_CELO, PAYOUT_AMOUNT_USDT, DUAL_WAGER_PAYOUT_USDT } from "../../lib/cusd";
 import { DUAL_WAGER_PAYOUT_GDOLLAR } from "../../lib/gooddollar";
-import { ClashCinematic, CLASH_STYLES, getTypeColor, getTypeIcon, getTypeBg } from "./ClashCinematic";
+import { ClashCinematic, CLASH_STYLES, clashExtraMs, getTypeColor, getTypeIcon, getTypeBg } from "./ClashCinematic";
 import { MatchLoadingScreen } from "../../components/MatchLoadingScreen";
 import { MiniPayImage } from "../../components/MiniPayImage";
 import { useMobileViewportMode } from "../../lib/mobile";
@@ -283,11 +283,7 @@ export default function Gameplay() {
     return unsub;
   }, [storePersist]);
 
-  // Start background music on mount
-  useEffect(() => {
-    startBgMusic();
-    return () => stopBgMusic();
-  }, []);
+  // Music is chosen per route by <GameAudio /> (battle bed here, theme elsewhere).
 
   useEffect(() => {
     if (houseWinnerPreview) {
@@ -470,12 +466,14 @@ export default function Gameplay() {
     const result = precomputedRound?.[idx];
     if (!result) return;
 
-    // Play clash sound + show cinematic
+    // Play clash sound + show cinematic. A slot where an ultimate fires plays
+    // the character's finisher first, so it runs longer.
+    const extra = clashExtraMs(result, selectedCharacter, opponentCharacter);
     playSound("clash");
     setClashAnim({ result, fadeOut: false });
 
     // After 3.5s start fade-out
-    setTimeout(() => setClashAnim({ result, fadeOut: true }), 3500);
+    setTimeout(() => setClashAnim({ result, fadeOut: true }), 3500 + extra);
 
     // After cinematic fully done, commit result to state (4 seconds)
     setTimeout(() => {
@@ -500,13 +498,15 @@ export default function Gameplay() {
         setTimeout(() => setComboBanner(null), 1500);
       }
       setTimeout(() => setIsAnimating(false), 300);
-    }, 3900);
-  }, [revealedSlots, isAnimating, playerCards, opponentOrder, precomputedRound]);
+    }, 3900 + extra);
+  }, [revealedSlots, isAnimating, playerCards, opponentOrder, precomputedRound, selectedCharacter, opponentCharacter]);
 
   // Auto-reveal all slots with delay
   const autoReveal = useCallback(() => {
     let delay = 0;
     for (let i = revealedSlots; i < 5; i++) {
+      const slot = precomputedRound?.[i];
+      const extra = slot ? clashExtraMs(slot, selectedCharacter, opponentCharacter) : 0;
       setTimeout(() => {
         const pCard = playerCards[i];
         const oCard = opponentOrder[i];
@@ -517,7 +517,7 @@ export default function Gameplay() {
         if (!result) return;
 
         setClashAnim({ result, fadeOut: false });
-        setTimeout(() => setClashAnim({ result, fadeOut: true }), 3500);
+        setTimeout(() => setClashAnim({ result, fadeOut: true }), 3500 + extra);
 
         setTimeout(() => {
           setClashAnim(null);
@@ -527,16 +527,16 @@ export default function Gameplay() {
           setTotalPlayerKnock((p) => p + result.playerKnock);
           setTotalOpponentKnock((p) => p + result.opponentKnock);
           setRevealedSlots(i + 1);
-        }, 3900);
+        }, 3900 + extra);
       }, delay);
-      delay += 4100;
+      delay += 4100 + extra;
     }
     setTimeout(() => {
       finishRound();
       setShowResult(true);
       playSound("roundEnd");
     }, delay + 500);
-  }, [revealedSlots, playerCards, opponentOrder, finishRound, precomputedRound]);
+  }, [revealedSlots, playerCards, opponentOrder, finishRound, precomputedRound, selectedCharacter, opponentCharacter]);
 
   // Show round result after all slots revealed
   useEffect(() => {
@@ -1936,6 +1936,8 @@ export default function Gameplay() {
             opponentColor={opponent?.color || "#f906a8"}
             fadeOut={clashAnim.fadeOut}
             arenaBackground={BG_MAIN}
+            playerCharacter={player}
+            opponentCharacter={opponent}
           />
         )}
         {/* Game stuck recovery overlay */}

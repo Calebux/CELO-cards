@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { arenaAudio } from "./arenaAudio";
+import { isAudibleControl } from "../lib/touchAudio";
 
 // Original arcade tap; share mute preferences without importing the legacy
 // sound manager's landscape orientation side effect.
@@ -10,7 +11,6 @@ export function usePortraitSound() {
   const [soundVolume, setSoundVolume] = useState(1);
   const volume = useRef(1);
   const enabled = useRef(true);
-  const audio = useRef<HTMLAudioElement | null>(null);
   useEffect(() => {
     const read = () => {
       try {
@@ -19,38 +19,45 @@ export function usePortraitSound() {
         volume.current = typeof prefs.volume === "number" && Number.isFinite(prefs.volume) ? Math.max(0, Math.min(1, prefs.volume)) : 1;
         setEnabled(enabled.current);
         setSoundVolume(volume.current);
-        if (!enabled.current) audio.current?.pause();
+        arenaAudio.setVolume(enabled.current ? volume.current : 0);
       } catch { /* Unavailable storage leaves audio usable for this session. */ }
     };
     read();
     window.addEventListener("storage", read);
     window.addEventListener("ao-sound-change", read);
+    let lastPointerAt = -Infinity;
+    let labelControl: HTMLElement | null = null;
+    const pointer = (event: PointerEvent) => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      lastPointerAt = performance.now();
+      labelControl = event.target instanceof Element ? event.target.closest("label")?.control ?? null : null;
+      arenaAudio.unlock();
+      if (enabled.current && isAudibleControl(event.target)) arenaAudio.tap();
+    };
+    const click = (event: MouseEvent) => {
+      arenaAudio.unlock();
+      if (event.detail !== 0 || (event.target === labelControl && performance.now() - lastPointerAt < 700)) return;
+      if (enabled.current && isAudibleControl(event.target)) arenaAudio.tap();
+    };
+    const key = () => arenaAudio.unlock();
+    window.addEventListener("pointerdown", pointer, { capture: true, passive: true });
+    window.addEventListener("click", click, true);
+    window.addEventListener("keydown", key, true);
     return () => {
       window.removeEventListener("storage", read);
       window.removeEventListener("ao-sound-change", read);
-      audio.current?.pause();
-      audio.current = null;
+      window.removeEventListener("pointerdown", pointer, true);
+      window.removeEventListener("click", click, true);
+      window.removeEventListener("keydown", key, true);
     };
   }, []);
   const setSound = (value: boolean) => {
     enabled.current = value;
     setEnabled(value);
-    if (!value) audio.current?.pause();
+    arenaAudio.unlock();
+    arenaAudio.setVolume(value ? volume.current : 0);
     try { localStorage.setItem("ao-sound", JSON.stringify({ muted: !value, volume: volume.current })); } catch { /* Session preference still applies. */ }
     window.dispatchEvent(new CustomEvent("ao-sound-change", { detail: { muted: !value, volume: volume.current } }));
   };
-  const onTap = (event: MouseEvent<HTMLElement>) => {
-    if (!enabled.current || volume.current === 0 || !(event.target instanceof Element)) return;
-    const control = event.target.closest<HTMLElement>('button, a[href], input[type="checkbox"], input[type="radio"], [role="button"]');
-    if (!control || control.matches(':disabled, [aria-disabled="true"], [data-sound-toggle]')) return;
-    arenaAudio.unlock();
-    try {
-      const clip = audio.current ?? (audio.current = new Audio("/portrait/sounds/arcade-tap.wav"));
-      clip.volume = .5 * volume.current;
-      clip.currentTime = 0;
-      // Run synchronously inside the tap so mobile audio policies allow it.
-      void clip.play().catch(() => {});
-    } catch { /* Audio failure must never block a game action. */ }
-  };
-  return { sound, volume: soundVolume, setSound, onTap };
+  return { sound, volume: soundVolume, setSound };
 }

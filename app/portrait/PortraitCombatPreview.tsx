@@ -23,7 +23,7 @@ export default function PortraitCombatPreview() {
   const [skip, setSkip] = useState(false);
   const [reduced, setReduced] = useState(false);
   const [systemReduced, setSystemReduced] = useState(false);
-  const { sound, volume, setSound, onTap } = usePortraitSound();
+  const { sound, volume, setSound } = usePortraitSound();
   const finished = !!round && settled && index === 4;
   useEffect(() => {
     setReady(true);
@@ -44,7 +44,7 @@ export default function PortraitCombatPreview() {
   };
   const visible = round?.slots.slice(0, index + (settled ? 1 : 0)) ?? [];
   const victor = index === 4 && round && round.roundWinner !== "draw" ? round.roundWinner : null;
-  return <main className={s.page} onClickCapture={onTap}>
+  return <main className={s.page}>
     <header className={s.header}><a href="/portrait">← ACTION ORDER</a><span>COMBAT PREVIEW</span></header>
     <section className={s.intro}><p>ONE ARENA. FIVE EXCHANGES.</p><h1>Every move<br /> <em>has impact.</em></h1><span>KAIRA / RIVEN · ROOFTOP EXHIBITION</span></section>
     <div className={s.score}><div><small>VANGUARD</small><strong>KAIRA</strong></div><div className={s.numbers}><b>{visible.reduce((n,r) => n + r.playerKnock,0)}</b><span>KNOCK</span><b>{visible.reduce((n,r) => n + r.opponentKnock,0)}</b></div><div><small>SHADOW</small><strong>RIVEN</strong></div></div>

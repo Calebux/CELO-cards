@@ -13,7 +13,7 @@ import { PortraitPlayerProgress, PortraitReferrals, PortraitRewards } from "./Po
 import PortraitTrading from "./PortraitTrading";
 import { PortraitOpenRooms } from "./PortraitMatchLobby";
 import type { MatchChoice } from "./usePortraitMatch";
-import { houseBossCashPaused } from "../lib/houseRewardConfig";
+import { formatBountyGdollar, houseBossBountyLive, houseBossCashPaused, HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR, HOUSE_BOSS_BOUNTY_POOL_GDOLLAR, HOUSE_BOSS_BOUNTY_WINNERS } from "../lib/houseRewardConfig";
 import PortraitMatchSetup, { type SetupMode } from "./PortraitMatchSetup";
 
 export const HUB_PAGES = ["home", "create", "join", "profile", "collection", "market", "history", "leaderboard", "settings", "tournament", "trade", "season-pass", "rewards", "progress", "referrals"] as const;
@@ -137,7 +137,7 @@ export default function PortraitHub({ page, navigate, play, playLive, inspect, h
       {heading("HOUSE EVENT", "The Upper Chamber")}
       <div className={s.eventArt}><img src="/new-assets/fighters-energy-sm.webp" alt="Fighters entering the House event" /><strong>FIVE FIGHTS.<br />ONE CHAMPION.</strong></div>
       <div className={s.eventSteps}>{[1, 2, 3, 4, 5].map(number => <div key={number}><HubIcon name={number === 5 ? "emoji_events" : "sports_martial_arts"} /><span>FIGHT {number}</span></div>)}</div>
-      <div className={s.panel}><h2>BEAT THE HOUSE</h2><p>Build a five-fight streak against the House AI. Adapt your sequence, counter its cards, and reach the final fight.</p><p className={s.notice}>Hard requires a premium card. Complete five opponents; each match is first to three. The last two fights escalate to Boss AI. A clean Hard run earns 5,000 points; a completed run with rematches earns 2,000.</p><p className={s.notice}>{houseBossCashPaused() ? "Cash prizes are paused. Earlier earned prizes remain claimable in Rewards." : "Eligible clean Hard runs are reviewed before a prize becomes claimable."}</p></div>
+      <div className={s.panel}><h2>BEAT THE HOUSE</h2><p>Build a five-fight streak against the House AI. Adapt your sequence, counter its cards, and reach the final fight.</p><p className={s.notice}>Hard requires a premium card. Complete five opponents; each match is first to three. The last two fights escalate to Boss AI. A clean Hard run earns 5,000 points; a completed run with rematches earns 2,000.</p><p className={s.notice}>{houseBossBountyLive() && !account.miniPay ? `NEW: ${formatBountyGdollar(HOUSE_BOSS_BOUNTY_POOL_GDOLLAR)} bounty. Each approved clean Hard run takes a ${formatBountyGdollar(HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR)} share — ${HOUSE_BOSS_BOUNTY_WINNERS} shares, first come first served. Claim in Rewards once your win is confirmed.` : houseBossCashPaused() ? "Cash prizes are paused. Earlier earned prizes remain claimable in Rewards." : "Eligible clean Hard runs are reviewed before a prize becomes claimable."}</p></div>
       <div className={s.filterBar} aria-label="Event difficulty">{([0, 1, 2] as const).map(value => <button key={value} aria-pressed={difficulty === value} disabled={value === 2 && !account.owned.length} onClick={() => setDifficulty(value)}>{["EASY", "MODERATE", "HARD"][value]}</button>)}</div>
       <SeasonPassCallout open={() => navigate("season-pass")} />
       <button className={`${s.action} ${s.primary}`} disabled={!account.connected || !account.serviceReady} onClick={() => playLive({ mode: "house", difficulty, event: true })}>ENTER THE UPPER CHAMBER<HubIcon name="arrow_forward" /></button>

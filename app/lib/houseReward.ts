@@ -12,7 +12,12 @@
 // automatic payout would be worth farming. A human deciding which wins are real
 // costs one click and removes the incentive entirely.
 
-import { POOL_PRIZE_USD, REWARD_USD } from "./houseRewardConfig";
+import {
+  HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR,
+  HOUSE_BOSS_BOUNTY_POOL_GDOLLAR,
+  POOL_PRIZE_USD,
+  REWARD_USD,
+} from "./houseRewardConfig";
 
 export { POOL_PRIZE_USD, REWARD_USD };
 
@@ -44,6 +49,8 @@ export type RewardRecordLike = {
   status?: "verified" | "pending";
   rewardCode?: string;
   rewardUsd?: number;
+  /** Set on wins that entered the G$ bounty. A flag only: the payout is the constant. */
+  rewardGdollar?: number;
 };
 
 /** Mirrors the board's rule: only a verified record with a code is a real prize. */
@@ -86,4 +93,31 @@ export function buildHouseClaimAuthMessage(address: string): string {
     `Address: ${address.toLowerCase()}`,
     `Prize: $${REWARD_USD}`,
   ].join("\n");
+}
+
+// ── G$ bounty ────────────────────────────────────────────────────────────────
+
+/** One bounty claim per wallet. Separate from the $5 prize's claim key. */
+export const houseBountyClaimKey = (address: string) => `house-bounty-claim:${address.toLowerCase()}`;
+/** Total G$ paid out of the bounty pot so far, in whole G$. */
+export const HOUSE_BOUNTY_PAID_KEY = "house-bounty-paid-gdollar";
+
+export type BountyClaimableState =
+  | { claimable: false; reason: "no-win" | "pending-review" | "already-claimed" | "pool-empty" | "minipay" }
+  | { claimable: true };
+
+export function bountyClaimableState(params: {
+  record: RewardRecordLike | null | undefined;
+  alreadyClaimed: boolean;
+  paidGdollar: number;
+  isMiniPay: boolean;
+}): BountyClaimableState {
+  if (!params.record || (params.record.rewardGdollar ?? 0) <= 0) return { claimable: false, reason: "no-win" };
+  if (params.alreadyClaimed) return { claimable: false, reason: "already-claimed" };
+  if (params.isMiniPay) return { claimable: false, reason: "minipay" };
+  if (!isVerifiedReward(params.record)) return { claimable: false, reason: "pending-review" };
+  if (params.paidGdollar + HOUSE_BOSS_BOUNTY_PER_WINNER_GDOLLAR > HOUSE_BOSS_BOUNTY_POOL_GDOLLAR) {
+    return { claimable: false, reason: "pool-empty" };
+  }
+  return { claimable: true };
 }

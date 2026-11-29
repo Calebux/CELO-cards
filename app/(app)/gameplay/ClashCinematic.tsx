@@ -1,7 +1,11 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { MiniPayImage } from "../../components/MiniPayImage";
-import { Card, CardType } from "../../lib/gameData";
+import { MoveSignature } from "../../components/MoveSignature";
+import { ULTIMATE_FINISHER_MS, UltimateFinisher } from "../../components/UltimateFinisher";
+import { getMoveSpec } from "../../lib/cardMoves";
+import { Card, CardType, Character } from "../../lib/gameData";
 import { SlotResult } from "../../lib/combatEngine";
 import { useMobileViewportMode } from "../../lib/mobile";
 import { useMiniPayMode } from "../../lib/premiumPayments";
@@ -122,6 +126,21 @@ function getEffectLabel(effect: string): { label: string; color: string } {
   }
 }
 
+/** Which side's ultimate fired on this slot, if any (player first if both did). */
+function firedUltimate(result: SlotResult): "player" | "opponent" | null {
+  if (result.playerUltimate) return "player";
+  if (result.opponentUltimate) return "opponent";
+  return null;
+}
+
+/** Extra time the clash needs on a slot where an ultimate plays first. */
+export function clashExtraMs(result: SlotResult, playerChar?: Character | null, opponentChar?: Character | null): number {
+  const side = firedUltimate(result);
+  if (!side) return 0;
+  const char = side === "player" ? playerChar : opponentChar;
+  return char?.ultimate ? ULTIMATE_FINISHER_MS : 0;
+}
+
 interface ClashCinematicProps {
   result: SlotResult;
   opponentColor: string;
@@ -129,6 +148,8 @@ interface ClashCinematicProps {
   arenaBackground?: string;
   playerPortrait?: string;
   opponentPortrait?: string;
+  playerCharacter?: Character | null;
+  opponentCharacter?: Character | null;
 }
 
 export function ClashCinematic({
@@ -138,9 +159,21 @@ export function ClashCinematic({
   arenaBackground,
   playerPortrait,
   opponentPortrait,
+  playerCharacter,
+  opponentCharacter,
 }: ClashCinematicProps) {
   const isMp = useMiniPayMode();
   const isMobileViewport = useMobileViewportMode();
+  const ultimateSide = firedUltimate(result);
+  const ultimateChar = ultimateSide === "player" ? playerCharacter : ultimateSide === "opponent" ? opponentCharacter : null;
+  const playsFinisher = Boolean(ultimateChar?.ultimate);
+  // The clash itself mounts after the finisher, so its CSS animations start fresh.
+  const [showClash, setShowClash] = useState(!playsFinisher);
+  useEffect(() => {
+    if (!playsFinisher) return;
+    const id = setTimeout(() => setShowClash(true), ULTIMATE_FINISHER_MS - 150);
+    return () => clearTimeout(id);
+  }, [playsFinisher]);
   const winnerColor = result.winner === "player" ? "#06a8f9"
     : result.winner === "opponent" ? opponentColor
       : "#fbbf24";
@@ -153,6 +186,10 @@ export function ClashCinematic({
 
   const winningCard = result.winner === "player" ? result.playerCard : result.winner === "opponent" ? result.opponentCard : null;
   const actionVideo = isMp || isMobileViewport ? null : getVideoForCard(winningCard);
+  // Each card's own move signature, drawn over the video at the moment of impact.
+  // On a draw both moves play, quieter, since neither lands.
+  const signatureCards = winningCard ? [winningCard] : [result.playerCard, result.opponentCard];
+  const winningMove = winningCard ? getMoveSpec(winningCard) : null;
 
   return (
     <div style={{
@@ -163,6 +200,10 @@ export function ClashCinematic({
       {arenaBackground && (
         <MiniPayImage src={arenaBackground} alt="" minipayWidth={1280} minipayQuality={54} priority style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
       )}
+      {ultimateChar && ultimateSide && (
+        <UltimateFinisher character={ultimateChar} side={ultimateSide} allowVideo={!isMp && !isMobileViewport} compact={isMobileViewport} />
+      )}
+      {showClash && <>
       {playerPortrait && (
         <div style={{
           position: "absolute",
@@ -220,6 +261,20 @@ export function ClashCinematic({
       )}
       <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg, rgba(2,6,23,0.58) 0%, rgba(2,6,23,0.2) 40%, rgba(2,6,23,0.82) 100%)" }} />
       <div style={{ position: "absolute", inset: 0, background: "radial-gradient(ellipse at center, rgba(0,0,0,0.0) 0%, rgba(0,0,0,0.8) 100%)" }} />
+      {signatureCards.map((card) => (
+        <MoveSignature key={card.id} specs={[getMoveSpec(card)]} seed={card.id} delay={0.5} opacity={winningCard ? 1 : 0.5} />
+      ))}
+
+      {winningCard && winningMove && (
+        <div style={{
+          position: "absolute", top: 150, left: "50%", transform: "translateX(-50%)", zIndex: 2,
+          display: "flex", alignItems: "baseline", gap: 12, whiteSpace: "nowrap",
+          animation: "descriptionFade 0.35s 0.6s ease both",
+        }}>
+          <span style={{ fontSize: 13, fontWeight: 800, letterSpacing: 3, color: "rgba(255,255,255,0.7)", textTransform: "uppercase" }}>{winningCard.name}</span>
+          <span style={{ fontSize: 22, fontWeight: 900, letterSpacing: 4, color: winningMove.color, textShadow: `0 0 18px ${winningMove.color}` }}>{winningMove.callout}</span>
+        </div>
+      )}
 
       <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 60, zIndex: 1 }}>
         {/* Player card */}
@@ -304,6 +359,7 @@ export function ClashCinematic({
           {result.description}
         </div>
       </div>
+      </>}
     </div>
   );
 }

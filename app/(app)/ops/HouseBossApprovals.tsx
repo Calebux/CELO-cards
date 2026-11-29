@@ -22,6 +22,7 @@ type Row = {
   playerName: string | null;
   verifiedAt: number;
   rewardUsd: number;
+  rewardGdollar?: number;
   approved: boolean;
   paid: boolean;
 };
@@ -34,6 +35,11 @@ const card = {
 
 function shortAddress(value: string) {
   return `${value.slice(0, 6)}…${value.slice(-4)}`;
+}
+
+function prizeLabel(row: { rewardUsd: number; rewardGdollar?: number }): string {
+  if ((row.rewardGdollar ?? 0) > 0) return `${(row.rewardGdollar ?? 0).toLocaleString("en-US")} G$ bounty`;
+  return row.rewardUsd > 0 ? `$${row.rewardUsd}` : "points only";
 }
 
 export function HouseBossApprovals() {
@@ -142,7 +148,7 @@ export function HouseBossApprovals() {
                 <div style={{ minWidth: 200 }}>
                   <div style={{ fontSize: 13, fontWeight: 800, color: "#e2e8f0" }}>
                     {row.playerName || shortAddress(row.playerAddress)}
-                    <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 600, color: "#4ade80" }}>${row.rewardUsd}</span>
+                    <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 600, color: "#4ade80" }}>{prizeLabel(row)}</span>
                   </div>
                   <div style={{ fontSize: 10.5, color: "#64748b", fontFamily: "monospace", marginTop: 2 }}>
                     {shortAddress(row.playerAddress)} · {row.matchId} ·{" "}
@@ -173,7 +179,7 @@ export function HouseBossApprovals() {
                   ) : isConfirming ? (
                     <>
                       <span style={{ fontSize: 11, color: "#fbbf24", fontWeight: 700 }}>
-                        Release ${row.rewardUsd} to this player?
+                        Release {prizeLabel(row)} to this player?
                       </span>
                       <button
                         onClick={() => void act(row, false)}

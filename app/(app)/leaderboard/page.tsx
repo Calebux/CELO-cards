@@ -41,7 +41,7 @@ const WalletSection = dynamic(() => import("../../components/WalletSection").the
 
 const BG_IMAGE = "/new-assets/gameplay-landing-lite.webp";
 
-type Tab = "bounty" | "past" | "casual" | "ranked";
+type Tab = "bounty" | "weekly" | "past" | "casual" | "ranked";
 
 // Casual/ranked are all-time boards with a W/L record; the bounty board is a
 // single UTC day and carries prize state instead. One row shape covers both so
@@ -80,6 +80,7 @@ const RANK_COLORS: Record<number, string> = {
 // is a different (and currently disabled) mode, so the board looked unreachable.
 const TABS: readonly { key: Tab; label: string; icon: string; hint: string }[] = [
   { key: "bounty", label: "Daily",  icon: "paid",            hint: "Today · prizes" },
+  { key: "weekly", label: "Weekly", icon: "date_range",      hint: "Resets Monday" },
   { key: "past",   label: "Winners", icon: "military_tech",   hint: "Past days" },
   { key: "casual", label: "Casual", icon: "sports_esports",  hint: "All time" },
   { key: "ranked", label: "Ranked", icon: "emoji_events",    hint: "Ranked PvP" },
@@ -87,6 +88,7 @@ const TABS: readonly { key: Tab; label: string; icon: string; hint: string }[] =
 
 const SUBTITLES: Record<Tab, string> = {
   bounty: `Today's race — $${BOUNTY_POOL_USD + BOUNTY_PARTICIPATION_POOL_USD}, resets 00:00 UTC`,
+  weekly: "This week's ladder — House and Ranked matches, resets Monday 00:00 UTC",
   past: "Who won on previous days, and what they were paid",
   casual: "All matches — VS House and PvP",
   ranked: "Ranked PvP matches only",
@@ -143,6 +145,14 @@ export default function Leaderboard() {
   const [youToday, setYouToday] = useState<YouToday | null>(null);
   const [showScoring, setShowScoring] = useState(false);
   const [history, setHistory] = useState<HistoryDay[]>([]);
+  type WeeklyMeta = { resetsAt: number; lastWeek: { week: string; top: { rank: number; address: string; name: string | null; points: number }[] } };
+  const [weeklyMeta, setWeeklyMeta] = useState<WeeklyMeta | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (tab !== "weekly") return;
+    const id = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, [tab]);
   const [historyTotal, setHistoryTotal] = useState(0);
 
   const loadHistory = () => {
@@ -168,10 +178,11 @@ export default function Leaderboard() {
       : `/api/leaderboard?tab=${tab}&limit=50`;
     void fetch(url)
       .then((r) => r.json())
-      .then((data: { players?: Row[]; standings?: Row[]; you?: YouToday | null }) => {
+      .then((data: { players?: Row[]; standings?: Row[]; you?: YouToday | null; resetsAt?: number; lastWeek?: WeeklyMeta["lastWeek"] }) => {
         const list = (tab === "bounty" ? data.standings : data.players) ?? [];
         setPlayers(list);
         setYouToday(data.you ?? null);
+        setWeeklyMeta(tab === "weekly" && data.resetsAt && data.lastWeek ? { resetsAt: data.resetsAt, lastWeek: data.lastWeek } : null);
         setLoading(false);
         // Overlay Redis usernames on top of file-based names
         const addrs = list.map((p) => p.address).join(",");
@@ -317,6 +328,38 @@ export default function Leaderboard() {
                 ))}
               </div>
             </div>
+
+            {/* Weekly ladder: countdown to reset + last week's podium */}
+            {tab === "weekly" && weeklyMeta && (() => {
+              const left = Math.max(0, weeklyMeta.resetsAt - now);
+              const d = Math.floor(left / 86_400_000);
+              const h = Math.floor((left % 86_400_000) / 3_600_000);
+              const m = Math.floor((left % 3_600_000) / 60_000);
+              const countdown = d > 0 ? `${d}d ${h}h` : `${h}h ${m}m`;
+              const podium = weeklyMeta.lastWeek.top;
+              return (
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "8px 14px", marginBottom: 12, background: "rgba(86,164,203,0.06)", border: "1px solid rgba(86,164,203,0.25)", borderRadius: 5 }}>
+                  <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: isCompact ? 14 : 11, color: "#94a3b8", letterSpacing: 0.3 }}>
+                    <span className="material-icons" style={{ fontSize: isCompact ? 18 : 14, color: "#56a4cb" }}>timer</span>
+                    Resets in <strong style={{ color: "#b9e7f4" }}>{countdown}</strong>
+                  </span>
+                  <span style={{ display: "flex", alignItems: "center", gap: 10, fontSize: isCompact ? 14 : 11, color: "#94a3b8", letterSpacing: 0.3 }}>
+                    {podium.length === 0 ? "First week of the ladder — set the pace" : (
+                      <>
+                        <span style={{ textTransform: "uppercase", letterSpacing: 1, fontSize: isCompact ? 12 : 9 }}>Last week</span>
+                        {podium.map((p) => (
+                          <span key={p.address} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                            <span className="material-icons" style={{ fontSize: isCompact ? 16 : 12, color: RANK_COLORS[p.rank] ?? "#94a3b8" }}>military_tech</span>
+                            <strong style={{ color: "#e2e8f0" }}>{usernames[p.address] ?? p.name ?? truncateAddress(p.address)}</strong>
+                            <span style={{ color: "#fbbf24" }}>{p.points.toLocaleString()}</span>
+                          </span>
+                        ))}
+                      </>
+                    )}
+                  </span>
+                </div>
+              );
+            })()}
 
             {/* Ranked explainer callout */}
             {tab === "ranked" && (

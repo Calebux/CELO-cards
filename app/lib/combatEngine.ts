@@ -88,6 +88,9 @@ export interface SlotResult {
     opponentAttunementBoosted?: boolean;
     playerEffectivePriority?: number;
     opponentEffectivePriority?: number;
+    /** Set on the one slot an ultimate fired on, so the clash can play its finisher. */
+    playerUltimate?: NonNullable<Character["ultimate"]>["effect"];
+    opponentUltimate?: NonNullable<Character["ultimate"]>["effect"];
 }
 
 export function resolveSlot(
@@ -870,6 +873,8 @@ export function resolveRound(
             playerAttunementPriorityBoost,
             opponentAttunementPriorityBoost,
         });
+        if (i === pUltSlot && opts.playerUltimateEffect) result.playerUltimate = opts.playerUltimateEffect;
+        if (i === oUltSlot && opts.opponentUltimateEffect) result.opponentUltimate = opts.opponentUltimateEffect;
         slots.push(result);
         totalPlayerKnock += result.playerKnock;
         totalOpponentKnock += result.opponentKnock;

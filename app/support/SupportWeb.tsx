@@ -67,8 +67,8 @@ function VotePanel({ address }: { address: Address }) {
 
 function SupportContent() {
   const account = usePortraitAccount();
-  const { onTap } = usePortraitSound();
-  return <div className={s.shell} onClickCapture={onTap}>
+  usePortraitSound();
+  return <div className={s.shell}>
     <header className={s.header}><a href="/" aria-label="Back to Action Order"><Icon name="arrow_back" />ACTION ORDER</a><span>COMMUNITY / GOODBUILDERS S5</span></header>
     <div className={s.layout}><section className={s.hero}>
       <p className={s.eyebrow}>BUILT FOR THE PLAYERS. BACKED BY YOU.</p><h1>BACK YOUR<br /><em>ARENA.</em></h1><p className={s.intro}>Help Action Order grow with your GoodBuilders vote.</p>

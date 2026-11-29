@@ -114,7 +114,7 @@ export default function PortraitPrototype({ reviewMode = true }: { reviewMode?: 
   const [stage, setStage] = useState<Stage>("home");
   const [matches, setMatches] = useState<PracticeMatch[]>([]);
   const playerName = account.playerName || (account.connected ? "Player" : "Guest");
-  const { sound, volume: soundVolume, setSound, onTap } = usePortraitSound();
+  const { sound, volume: soundVolume, setSound } = usePortraitSound();
   const [reduced, setReduced] = useState(false);
   const [systemReduced, setSystemReduced] = useState(false);
   const [settled, setSettled] = useState(0);
@@ -301,7 +301,7 @@ export default function PortraitPrototype({ reviewMode = true }: { reviewMode?: 
   if (!ready) return <div className={s.loading}>Loading Action Order…</div>;
 
   return (
-    <div className={`${s.studio} ${stage === "market" ? s.marketTheme : ""}`} data-market-theme={stage === "market" || undefined} onClickCapture={onTap}>
+    <div className={`${s.studio} ${stage === "market" ? s.marketTheme : ""}`} data-market-theme={stage === "market" || undefined}>
       <div className={s.desktopLabel}>ACTION ORDER <span>{account.miniPay ? "MINIPAY" : "MOBILE WEB"}{reviewMode ? " PREVIEW" : ""}</span></div>
 
       <div className={s.phone} data-portrait-preview data-screen={stage}>
@@ -398,7 +398,7 @@ export default function PortraitPrototype({ reviewMode = true }: { reviewMode?: 
             <div className={`${s.combatFighter} ${s.opponent}`}><div className={s.avatar}><Portrait fighter={opponent} /></div><div><p className={s.eyebrow}>OPPONENT</p><h2>{opponent.name}</h2></div><div className={s.knockTotal}><strong>{opponentKnock}</strong><span>Knock dealt</span></div></div>
             <div className={s.hiddenSequence} aria-label={`${settled} of 5 opponent moves revealed`}>{round.slots.map((slot, index) => <div key={index} className={index === revealed - 1 ? s.activeMiniCard : ""}>{index < settled ? <><CardArt card={slot.opponentCard} /><span>{slot.opponentKnock}</span></> : <span className={s.cardBack}>AO<small>0{index + 1}</small></span>}</div>)}</div>
             <div className={s.clashArena}>
-              {currentSlot && <PortraitClash key={`${history.length}-${revealed}`} result={currentSlot} index={revealed} reducedMotion={reduced || systemReduced} sound={sound} skip={skip} onComplete={() => setSettled(revealed)} />}
+              {currentSlot && <PortraitClash key={`${history.length}-${revealed}`} result={currentSlot} index={revealed} reducedMotion={reduced || systemReduced} sound={sound} skip={skip} onComplete={() => setSettled(revealed)} player={fighter} opponent={opponent} />}
             </div>
             <div className={s.hiddenSequence} aria-label="Your sequence">{order.map((card, index) => <div key={card.id} className={index === revealed - 1 ? s.activeMiniCard : ""}><CardArt card={card} /><span>{index < settled ? `+${round.slots[index].playerKnock}` : `0${index + 1}`}</span></div>)}</div>
             <div className={s.combatFighter}><div className={s.avatar}><Portrait fighter={fighter} /></div><div><p className={s.eyebrow}>YOU</p><h2>{fighter.name}</h2></div><div className={s.knockTotal}><strong>{playerKnock}</strong><span>Knock dealt</span></div></div>
