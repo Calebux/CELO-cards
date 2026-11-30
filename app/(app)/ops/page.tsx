@@ -284,8 +284,7 @@ function SeasonTable({ season }: { season: import("../../lib/goodbuildersMetrics
   const from = new Date(season.from).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   const rows = [
     { label: "Real wallets, all time", value: `${season.realWallets.toLocaleString()} · ${season.realVerified.toLocaleString()} verified` },
-    { label: `Active since ${from}`, value: `${season.activeWallets} · ${season.activeVerified} verified` },
-    { label: "New wallets this season", value: `${season.newWallets} · ${season.newVerified} verified` },
+    { label: `GoodDollar users active since ${from}`, value: season.activeVerified.toLocaleString() },
     { label: "Verified for the first time this season", value: season.newlyVerified.toLocaleString() },
     { label: "Onboarded this season", value: season.onboarded.toLocaleString() },
     { label: "Transactions this season", value: season.transactions.toLocaleString() },
