@@ -1,4 +1,4 @@
-import { requireGameplaySession, controlsGameplay, gameplayDenied } from "../../../../lib/gameplayAuth";
+import { requireGameplaySession, controlsGameplay, gameplayDenied, bindingFor } from "../../../../lib/gameplayAuth";
 import { admitGame } from "../../../../lib/gameAdmission";
 import { withMatchLock } from "../../../../lib/matchLock";
 import { NextRequest, NextResponse } from "next/server";
@@ -99,7 +99,7 @@ export async function POST(req: NextRequest) {
     const allowed = await admitGame(addr, matchId, "house");
     if (!allowed) return NextResponse.json({ error: "Your free matches are used up — a season pass unlocks unlimited play.", reason: "needs-pass" }, { status: 402 });
     const state: HouseMatchState = {
-      gameplayBinding: identity.binding ?? undefined,
+      gameplayBinding: bindingFor(identity),
       matchId,
       playerRoundsWon: 0,
       opponentRoundsWon: 0,

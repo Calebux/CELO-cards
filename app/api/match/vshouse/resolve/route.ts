@@ -1,4 +1,4 @@
-import { requireGameplaySession, controlsGameplay, gameplayDenied } from "../../../../lib/gameplayAuth";
+import { requireGameplaySession, controlsGameplay, gameplayDenied, bindingFor } from "../../../../lib/gameplayAuth";
 import { NextRequest, NextResponse } from "next/server";
 import { redis, isRedisConfigured } from "../../../../lib/redis";
 import { CARDS, CHARACTERS, Card } from "../../../../lib/gameData";
@@ -132,7 +132,7 @@ export async function POST(req: NextRequest) {
     }
     if (!state || state.matchId !== matchId) {
       state = {
-        gameplayBinding: identity.binding ?? undefined,
+        gameplayBinding: bindingFor(identity),
         matchId,
         playerRoundsWon: 0,
         opponentRoundsWon: 0,
