@@ -57,6 +57,8 @@ async function authenticate() {
   throw new Error("Account confirmation is still pending. Please retry shortly.");
 }
 
+let gameplayReady = false;
+
 async function connectGameplay() {
   if (!config) throw new Error("Your account is still connecting. Please retry.");
   const address = getAccount(config).address;
@@ -71,7 +73,22 @@ export async function playerFetch(input: string, init?: RequestInit): Promise<Re
   const headers = new Headers(init?.headers);
   headers.set("x-ao-request", "1");
   const options = { ...init, headers };
+  // Match calls: make sure this browser has its game session before the server
+  // binds a match, so the match outlives the 12h account confirmation.
+  if (input.startsWith("/api/match") && !gameplayReady) {
+    if (!gameplayInFlight) gameplayInFlight = connectGameplay().finally(() => { gameplayInFlight = null; });
+    await gameplayInFlight.then(() => { gameplayReady = true; }, () => {});
+  }
   const response = await fetch(input, options);
+  if (response.status === 403) {
+    const denied = (await response.clone().json().catch(() => null))?.code;
+    if (denied !== "GAMEPLAY_SESSION_MISMATCH") return response;
+    // The match is bound to an earlier session of this account. Confirming the
+    // account (a signature) proves ownership and unlocks it.
+    if (!inFlight) inFlight = authenticate().finally(() => { inFlight = null; });
+    await inFlight;
+    return fetch(input, options);
+  }
   if (response.status !== 401) return response;
   const code = (await response.clone().json().catch(() => null))?.code;
   if (code === "GAMEPLAY_SESSION_REQUIRED") {

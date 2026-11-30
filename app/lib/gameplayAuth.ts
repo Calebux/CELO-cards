@@ -6,14 +6,26 @@ import { playerRequestAllowed, playerSessionAddress, validPlayerAddress } from "
 export const GAMEPLAY_COOKIE = "ao_gameplay";
 export const GAMEPLAY_SECONDS = 30 * 24 * 60 * 60;
 export const gameplayKey = (token: string) => `gameplay-session:${token}`;
-export type GameplayIdentity = { address: string; binding: string | null };
+// binding: null when the request carries a confirmed player session.
+// browserBinding: this browser's game-session cookie for the same address, if
+// any — stored on new matches so the match survives the 12h confirmation
+// lapsing mid-run (the cookie then takes over and still matches).
+export type GameplayIdentity = { address: string; binding: string | null; browserBinding: string | null };
 export type GameplaySession = { address: string; expiresAt: number };
 
 // This session controls a browser's matches, NOT its wallet assets. Never use
 // it for transfers, account edits, claims, or as proof of wallet ownership.
 export async function gameplayIdentity(req: NextRequest, address?: string | null): Promise<GameplayIdentity | null> {
   const verified = await playerSessionAddress(req);
-  if (verified && (!address || verified === address.toLowerCase())) return { address: verified, binding: null };
+  const cookie = await browserGameplaySession(req);
+  if (verified && (!address || verified === address.toLowerCase())) {
+    return { address: verified, binding: null, browserBinding: cookie?.address === verified ? cookie.binding : null };
+  }
+  if (!cookie) return null;
+  return { address: cookie.address, binding: cookie.binding, browserBinding: cookie.binding };
+}
+
+async function browserGameplaySession(req: NextRequest): Promise<{ address: string; binding: string } | null> {
   const token = req.cookies.get(GAMEPLAY_COOKIE)?.value;
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
   const session = await redis.get<GameplaySession>(gameplayKey(token));
@@ -41,4 +53,10 @@ export function controlsGameplay(identity: GameplayIdentity | null, slot: { addr
   return slot.address.toLowerCase() === identity.address && (identity.binding === null || slot.gameplayBinding === identity.binding);
 }
 
-export const gameplayDenied = () => NextResponse.json({ error: "This match belongs to another game session. Start a new match on this device." }, { status: 403 });
+// The client answers GAMEPLAY_SESSION_MISMATCH by asking the player to confirm
+// their account once (a signature) and retrying: a confirmed session controls
+// every match of that address, so a lapsed binding never strands a player.
+export const gameplayDenied = () => NextResponse.json({ error: "Confirm your account to continue this match.", code: "GAMEPLAY_SESSION_MISMATCH" }, { status: 403 });
+
+/** The binding to store on a match slot this identity is claiming. */
+export const bindingFor = (identity: GameplayIdentity) => identity.binding ?? identity.browserBinding ?? undefined;

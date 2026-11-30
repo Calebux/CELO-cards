@@ -1,4 +1,4 @@
-import { requireGameplaySession, gameplayIdentity, controlsGameplay, gameplayDenied } from "../../../lib/gameplayAuth";
+import { requireGameplaySession, gameplayIdentity, controlsGameplay, gameplayDenied, bindingFor } from "../../../lib/gameplayAuth";
 import { admitGame } from "../../../lib/gameAdmission";
 import { getCardProgress } from "../../../lib/cardProgressServer";
 export const runtime = "nodejs";
@@ -386,7 +386,7 @@ async function postImpl(req: NextRequest, ctx: Ctx) {
   for (let attempt = 0; attempt < 5; attempt++) {
     match = attempt === 0 ? existingMatch ?? newServerMatch(matchId) : await getMatch<ServerMatch>(matchId) ?? newServerMatch(matchId);
     if (!controlsGameplay(identity, match[role])) return gameplayDenied();
-    if (!match[role].address) match[role].gameplayBinding = identity.binding ?? undefined;
+    if (!match[role].address) match[role].gameplayBinding = bindingFor(identity);
     match.lastActivity = Date.now();
     if (role === "host") {
       reopenJoinWindow(match);
@@ -549,7 +549,7 @@ async function patchImpl(req: NextRequest, ctx: Ctx) {
     match.lastActivity = Date.now();
     // Store player name and address if either side reconnects before character selection.
     const playerSlot = role === "host" ? match.host : match.joiner;
-    if (!playerSlot.address) playerSlot.gameplayBinding = identity.binding ?? undefined;
+    if (!playerSlot.address) playerSlot.gameplayBinding = bindingFor(identity);
     const sanitizedPatchName = sanitizePlayerName(patchPlayerName);
     if (sanitizedPatchName && !playerSlot.playerName) {
       playerSlot.playerName = sanitizedPatchName;
