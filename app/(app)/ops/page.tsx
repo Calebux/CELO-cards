@@ -269,7 +269,7 @@ export default function OpsPage() {
           <div style={{ fontSize: 14, color: "#94a3b8" }}>No measurement saved yet.</div>
         )}
 
-        {goodBuilders?.season && <SeasonTable season={goodBuilders.season} />}
+        {goodBuilders?.season && <SeasonTable season={goodBuilders.season} wallets={goodBuilders.wallets} verified={goodBuilders.verifiedWallets} />}
 
       </div>
     </div>
@@ -280,10 +280,11 @@ const TH: CSSProperties = { padding: "12px 18px", fontSize: 11, letterSpacing: 1
 const TD: CSSProperties = { padding: "14px 18px", fontSize: 15, borderBottom: "1px solid rgba(255,255,255,0.06)" };
 
 /** This season, from the same snapshot. */
-function SeasonTable({ season }: { season: import("../../lib/goodbuildersMetrics").GoodBuildersSeason }) {
+function SeasonTable({ season, wallets, verified }: { season: import("../../lib/goodbuildersMetrics").GoodBuildersSeason; wallets: number; verified: number }) {
   const from = new Date(season.from).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   const rows = [
-    { label: "Real wallets, all time", value: `${season.realWallets.toLocaleString()} · ${season.realVerified.toLocaleString()} verified` },
+    // Same figure as "Wallets that interacted" above, so the two never disagree.
+    { label: "Wallets interacted, all time", value: `${wallets.toLocaleString()} · ${verified.toLocaleString()} verified` },
     { label: `GoodDollar users active since ${from}`, value: season.activeVerified.toLocaleString() },
     { label: "Verified for the first time this season", value: season.newlyVerified.toLocaleString() },
     { label: "Onboarded this season", value: season.onboarded.toLocaleString() },
