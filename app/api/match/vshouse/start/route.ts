@@ -11,6 +11,8 @@ import { resolveAgentStatus } from "../../../../lib/goodagent-server";
 
 export const dynamic = "force-dynamic";
 
+const HOUSE_ABANDONED_MS = 10 * 60 * 1000;
+
 export async function GET(req: NextRequest) {
   const address = req.nextUrl.searchParams.get("address") ?? "";
   if (!/^0x[a-fA-F0-9]{40}$/.test(address)) return NextResponse.json({ error: "Invalid address" }, { status: 400 });
@@ -18,8 +20,10 @@ export async function GET(req: NextRequest) {
   if (identity instanceof NextResponse) return identity;
   if (!isRedisConfigured) return NextResponse.json({ error: "Live matches are unavailable" }, { status: 503 });
   const state = await redis.get<HouseMatchState>(`match:vshouse:${address.toLowerCase()}`);
-  if (state && !controlsGameplay(identity, { address, gameplayBinding: state.gameplayBinding })) return gameplayDenied();
-  return NextResponse.json({ state }, { headers: { "Cache-Control": "no-store" } });
+  // A match saved by another session of this address is not this browser's to
+  // resume: report nothing rather than demanding an account confirmation.
+  const visible = state && controlsGameplay(identity, { address, gameplayBinding: state.gameplayBinding }) ? state : null;
+  return NextResponse.json({ state: visible }, { headers: { "Cache-Control": "no-store" } });
 }
 
 /**
@@ -88,7 +92,10 @@ export async function POST(req: NextRequest) {
 
   return withMatchLock<NextResponse>(`house:${addr}`, async () => {
     const existing = await redis.get<HouseMatchState>(`match:vshouse:${addr}`);
-    if (existing && (!existing.completed || existing.matchId === matchId) && !controlsGameplay(identity, { address: addr, gameplayBinding: existing.gameplayBinding })) return gameplayDenied();
+    // Only a live run from another session blocks a new one. A finished or
+    // abandoned run (idle past HOUSE_ABANDONED_MS) is simply replaced.
+    const live = existing && !existing.completed && Date.now() - (existing.lastUpdated ?? 0) < HOUSE_ABANDONED_MS;
+    if (existing && (live || existing.matchId === matchId) && !controlsGameplay(identity, { address: addr, gameplayBinding: existing.gameplayBinding })) return gameplayDenied();
     if (existing?.matchId === matchId) return NextResponse.json({ ok: true, ...existing });
     // Premium ownership caps the scoring tier for every player.
     const requested = clampDifficulty(body.difficulty ?? 0);

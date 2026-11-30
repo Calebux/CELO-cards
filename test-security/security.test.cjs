@@ -494,9 +494,16 @@ test('silent gameplay sessions start and resume House; another browser cannot co
   assert.equal((await start.POST(request(body, stranger))).status, 403);
   assert.equal((await start.POST(request({ ...body, matchId: 'overwrite-active-house' }, stranger))).status, 403);
   assert.equal((await start.GET(request(null, cookie, 'https://offline.invalid/api/match/vshouse/start?address=' + a, 'GET'))).status, 200);
-  assert.equal((await start.GET(request(null, stranger, 'https://offline.invalid/api/match/vshouse/start?address=' + a, 'GET'))).status, 403);
+  const peek = await start.GET(request(null, stranger, 'https://offline.invalid/api/match/vshouse/start?address=' + a, 'GET'));
+  assert.equal(peek.status, 200);
+  assert.equal((await peek.json()).state, null, 'Another browser sees no match to resume, and is not asked to sign');
   const resolve = load('app/api/match/vshouse/resolve/route.ts');
   assert.equal((await resolve.POST(request(body, stranger))).status, 403);
+  const saved = await redis.get('match:vshouse:' + a);
+  await redis.set('match:vshouse:' + a, { ...saved, lastUpdated: Date.now() - 11 * 60 * 1000 });
+  assert.equal((await start.POST(request({ ...body, matchId: 'replace-abandoned-house' }, stranger))).status, 200, 'An abandoned run never blocks a new one');
+  assert.equal((await resolve.POST(request(body, cookie))).status, 403, 'The replaced run is gone');
+  await redis.set('match:vshouse:' + a, saved);
   for (const file of ['app/api/trade/route.ts', 'app/api/bounty/claim/route.ts']) {
     const body = { address: a, fromAddress: a, toAddress: b, offeredCardId: load('app/lib/gameData.ts').CARDS.find(c => c.isPremium).id };
     assert.equal((await load(file).POST(request(body, cookie))).status, 401, file);
