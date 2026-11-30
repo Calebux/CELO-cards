@@ -161,3 +161,24 @@ test("season window counts new, returning and onboarded wallets, without agents"
   assert.equal(season.onboarded, 1);
   assert.equal(season.transactions, 2);
 });
+
+test("stablecoin payments make a wallet count as interacted, without touching G$ figures", async () => {
+  const { STABLECOINS } = await import("../app/lib/goodbuildersCalculation.mjs");
+  const pay = { id: "0xpay:0", from: A, to: PROJECT[7], ms: START + 5 * DAY, token: STABLECOINS[0] };
+  const report = run({ stableTransfers: [pay] } as Partial<Input>);
+  assert.equal(report.metrics.wallets, 1);
+  assert.equal(report.metrics.gdTransfers, 0);
+  assert.equal(report.metrics.gdVolume, 0);
+  assert.equal(report.metrics.stablecoinTransfers, 1);
+  const season = calculateWindow({ block: 1000, measuredAt: new Date(START + 40 * DAY).toISOString(), transactions: [], transfers: [], stableTransfers: [pay], contracts: [], whitelist: [] } as Input, START, new Set());
+  assert.equal(season.activeWallets, 1);
+  assert.equal(season.gdTransfers, 0);
+  assert.equal(season.transactions, 0);
+  assert.equal(season.stablecoinTransfers, 1);
+});
+
+test("mints and burns through the zero address never count as a wallet", () => {
+  const zero = "0x0000000000000000000000000000000000000000";
+  const report = run({ stableTransfers: [{ id: "0xmint:0", from: zero, to: PROJECT[7], ms: START + DAY, token: "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e" }] } as Partial<Input>);
+  assert.equal(report.metrics.wallets, 0);
+});

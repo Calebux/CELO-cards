@@ -11,10 +11,20 @@ export const PROJECT = [
   "0x80b10a44b0ea03473707660bc5767099710bbfe0", "0xba37dd0890afc659a25331871319f66e7eba3522",
   "0xbea347eebdb3dcb0bd1fec287561504804f4ba4b",
 ];
+// Stablecoins players pay with (MiniPay sales, passes, black market). A
+// transfer of one to or from our addresses is an interaction, so the payer
+// counts as a wallet, but it never enters the G$ transfer or volume figures.
+export const STABLECOINS = [
+  "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e", // USDT
+  "0xceba9300f2b948710d2653dd7b07f33a8b32118c", // USDC
+  "0x765de816845861e75a25fca122bb6898b8b1282a", // cUSD / USDm
+];
 const P = new Set(PROJECT);
 const DAY = 86_400_000;
 const day = ms => new Date(ms).toISOString().slice(0, 10);
-const userOf = row => P.has(row.to) ? row.from : P.has(row.from) ? row.to : null;
+const ZERO = "0x0000000000000000000000000000000000000000";
+// Mints and burns (from/to the zero address) are not a user interacting.
+const userOf = row => { const w = P.has(row.to) ? row.from : P.has(row.from) ? row.to : null; return w === ZERO ? null : w; };
 const distinct = rows => new Set(rows).size;
 
 /** Dune excludes creation_traces, not EIP-7702 delegated EOAs.
@@ -61,10 +71,12 @@ export function calculateGoodBuilders(input) {
   const inWindow = row => row.ms >= START && row.ms <= cutoff && (P.has(row.from) || P.has(row.to));
   const txs = [...new Map(input.transactions.filter(inWindow).map(row => [row.id, row])).values()];
   const transfers = [...new Map(input.transfers.filter(inWindow).map(row => [row.id, row])).values()];
+  const stable = [...new Map((input.stableTransfers ?? []).filter(inWindow).map(row => [row.id, row])).values()];
   const contracts = new Set(input.contracts);
   const touches = [
     ...txs.map(row => ({ wallet: userOf(row), ms: row.ms, ok: row.ok })),
     ...transfers.map(row => ({ wallet: userOf(row), ms: row.ms, ok: true })),
+    ...stable.map(row => ({ wallet: userOf(row), ms: row.ms, ok: true })),
   ];
   const users = touches.filter(row => row.wallet && !P.has(row.wallet) && !contracts.has(row.wallet));
   const whitelist = [...new Map(input.whitelist.filter(row => row.ms <= cutoff).map(row => [row.id, row])).values()];
@@ -132,6 +144,7 @@ export function calculateGoodBuilders(input) {
       verifiedWallets: [...wallets].filter(wallet => firstWhitelist.has(wallet)).length,
       onboarded: onboarded.size,
       transactions: txs.length, gdTransfers: transfers.length, gdVolume: volume,
+      stablecoinTransfers: stable.length,
       activeLast7d: active(7), activeLast30d: active(30),
     },
     gdInflow: inflow, gdOutflow: outflow, gdNetFlow: inflow - outflow,
@@ -154,9 +167,11 @@ export function calculateWindow(input, fromMs, excluded) {
   const ours = row => P.has(row.from) || P.has(row.to);
   const txs = dedupe(input.transactions).filter(row => ours(row) && row.ms >= START && row.ms <= cutoff);
   const transfers = dedupe(input.transfers).filter(row => ours(row) && row.ms >= START && row.ms <= cutoff);
+  const stable = dedupe(input.stableTransfers ?? []).filter(row => ours(row) && row.ms >= START && row.ms <= cutoff);
   const touches = [
-    ...txs.map(row => ({ wallet: userOf(row), ms: row.ms, ok: row.ok, tx: true, value: 0 })),
-    ...transfers.map(row => ({ wallet: userOf(row), ms: row.ms, ok: true, tx: false, value: Number(row.rawValue) / 1e18 })),
+    ...txs.map(row => ({ wallet: userOf(row), ms: row.ms, ok: row.ok, kind: "tx", value: 0 })),
+    ...transfers.map(row => ({ wallet: userOf(row), ms: row.ms, ok: true, kind: "gd", value: Number(row.rawValue) / 1e18 })),
+    ...stable.map(row => ({ wallet: userOf(row), ms: row.ms, ok: true, kind: "stable", value: 0 })),
   ].filter(row => row.wallet && !P.has(row.wallet) && !contracts.has(row.wallet) && !excluded.has(row.wallet));
   const firstTouch = new Map();
   for (const row of touches) firstTouch.set(row.wallet, Math.min(firstTouch.get(row.wallet) ?? Infinity, row.ms));
@@ -183,8 +198,9 @@ export function calculateWindow(input, fromMs, excluded) {
     newVerified: fresh.filter(wallet => everWhitelisted.has(wallet)).length,
     newlyVerified: fresh.filter(wallet => whitelistedInWindow.has(wallet)).length,
     onboarded: onboarded.size,
-    transactions: inWindow.filter(row => row.tx).length,
-    gdTransfers: inWindow.filter(row => !row.tx).length,
+    transactions: inWindow.filter(row => row.kind === "tx").length,
+    gdTransfers: inWindow.filter(row => row.kind === "gd").length,
+    stablecoinTransfers: inWindow.filter(row => row.kind === "stable").length,
     gdVolume: inWindow.reduce((sum, row) => sum + row.value, 0),
   };
 }

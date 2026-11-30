@@ -19,6 +19,8 @@ export type GoodBuildersMetrics = {
   transactions: number;
   gdTransfers: number;
   gdVolume: number;
+  /** Stablecoin payments to/from our addresses: count as interactions, not G$ volume. */
+  stablecoinTransfers?: number;
   activeLast7d: number;
   activeLast30d: number;
   /** Our own agent wallets, left out of `season` (they are counted above). */
@@ -40,6 +42,8 @@ export type GoodBuildersSeason = {
   transactions: number;
   gdTransfers: number;
   gdVolume: number;
+  /** Stablecoin payments to/from our addresses: count as interactions, not G$ volume. */
+  stablecoinTransfers?: number;
 };
 
 export async function getGoodBuildersMetrics(): Promise<GoodBuildersMetrics | null> {
