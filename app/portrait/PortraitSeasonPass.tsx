@@ -70,7 +70,7 @@ export default function PortraitSeasonPass({ play, enter }: { play: () => void; 
     <p className={s.intro}>Two matches to find your rhythm. A pass to keep fighting.</p>
     <div className={s.perks}>
       <div><span className="material-icons" aria-hidden="true">all_inclusive</span><span><strong>UNLIMITED ARENA MATCHES</strong><small>Play Ranked and VS House throughout your pass period.</small></span></div>
-      <div><span className="material-icons" aria-hidden="true">schedule</span><span><strong>CHOOSE YOUR RUN</strong><small>7, 30 or 90 days. Pay with {account.miniPay ? "USDT, USDC or USDm" : "G$ or CELO"}.</small></span></div>
+      <div><span className="material-icons" aria-hidden="true">schedule</span><span><strong>CHOOSE YOUR RUN</strong><small>7, 30 or 90 days. Pay with {account.miniPay ? "USDT, USDC or USDm" : "G$"}.</small></span></div>
     </div>
     <p className={hub.notice}>Your first two live matches share one free allowance across Ranked and VS House. Practice stays free.</p>
     {active && purchaseActions}

@@ -127,7 +127,7 @@ export default function PortraitCheckout({ card }: { card: Card }) {
     }
   };
 
-  if (!account.connected) return <div className={s.checkout}>{!account.miniPay && <p className={s.notice}>Sign in to buy this card with G$ or CELO.</p>}<PortraitSignIn /></div>;
+  if (!account.connected) return <div className={s.checkout}>{!account.miniPay && <p className={s.notice}>Sign in to buy this card with G$.</p>}<PortraitSignIn /></div>;
   if (owned) return <div className={s.checkout}><p className={s.success} role="status">{complete ? "PURCHASE CONFIRMED" : "IN YOUR COLLECTION"}</p><p className={s.notice}>This card is available in your collection and practice loadout.</p></div>;
   return <div className={s.checkout} aria-label="Card checkout" aria-busy={busy}>
     <div className={s.filterBar} role="group" aria-label="Payment currency">{currencies.map(option => <button key={option.key} disabled={busy || !!pending} aria-pressed={currency === option.key} onClick={() => { manualCurrency.current = true; setCurrency(option.key); setError(""); }}>{option.label}</button>)}</div>
