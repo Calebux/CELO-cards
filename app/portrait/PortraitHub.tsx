@@ -106,7 +106,7 @@ export default function PortraitHub({ page, navigate, play, playLive, inspect, h
     {(page === "collection" || page === "market") && <>
       {heading(page === "market" ? "BLACK MARKET" : "MY CARDS", page === "market" ? "Acquire rare, devastating cards. Own them permanently and attune them once unlocked." : "Know your cards before you enter the arena.")}
       {page === "market" && <div className={s.marketLabel}>PREMIUM CARDS</div>}
-      {page === "market" && <p className={s.notice}>Buy premium cards with {account.miniPay ? "USDT, USDC or USDm" : "G$ or CELO"}. Tap a card to review its price and payment.</p>}
+      {page === "market" && <p className={s.notice}>Buy premium cards with {account.miniPay ? "USDT, USDC or USDm" : "G$"}. Tap a card to review its price and payment.</p>}
       {account.ownershipLoading && <p className={s.notice}>Loading your collection…</p>}
       {account.ownershipError && <p role="alert" className={s.error}>Couldn’t load premium cards. <button onClick={() => void account.refresh()}>Retry</button></p>}
       <div className={s.filterBar} role="group" aria-label="Filter catalogue">{["all", "strike", "defense", "control"].map(type => <button key={type} aria-pressed={filter === type} onClick={() => setFilter(type)}>{type}</button>)}</div>

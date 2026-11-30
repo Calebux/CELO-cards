@@ -97,10 +97,12 @@ export function useMiniPayMode(): boolean {
 }
 
 // MiniPay: all three supported stablecoins, preferred (highest balance) first
-// so payment UIs auto-select it. Web: G$ and CELO as before.
+// so payment UIs auto-select it. Web: G$ only for now — CELO was taken off sale
+// on 2026-11-30. The server still verifies CELO payments, so a purchase already
+// paid in CELO (or resumed from a saved receipt) is still credited.
 export function getPremiumPaymentOptions(isMiniPayMode: boolean, preferredStable: MiniPayStableKey = "usdt") {
   if (!isMiniPayMode) {
-    return [PREMIUM_PAYMENT_META.gdollar, PREMIUM_PAYMENT_META.celo];
+    return [PREMIUM_PAYMENT_META.gdollar];
   }
   const stables = [PREMIUM_PAYMENT_META.usdt, PREMIUM_PAYMENT_META.usdc, PREMIUM_PAYMENT_META.cusd];
   return stables.sort((a, b) => (a.key === preferredStable ? -1 : 0) - (b.key === preferredStable ? -1 : 0));
