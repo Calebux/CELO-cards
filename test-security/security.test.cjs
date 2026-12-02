@@ -42,6 +42,9 @@ const redis = {
   lpush: (k, ...v) => command('LPUSH', k, ...v), lrange: (k, start, end) => command('LRANGE', k, start, end),
   mget: async (...keys) => (await command('MGET', ...keys)).map(decode),
   eval: (script, keys, args) => command('EVAL', script, keys.length, ...keys, ...args),
+  hset: (k, kv) => command('HSET', k, ...Object.entries(kv).flatMap(([f, v]) => [f, encode(v)])),
+  hsetnx: (k, f, v) => command('HSETNX', k, f, encode(v)),
+  hgetall: async k => Object.fromEntries(Object.entries(await command('HGETALL', k)).map(([f, v]) => [f, decode(v)])),
 };
 const noop = async () => {};
 const storage = { isRedisConfigured: true, redis, getMatch: id => redis.get('match:' + id), setMatch: (id, m) => redis.set('match:' + id, m),
@@ -583,4 +586,105 @@ test('House resolution failure returns JSON and the same saved round can be retr
   assert.equal(result.roundNumber,1);
   assert.deepEqual(await (await route.POST(request(payload,cookie))).json(),result,'Retry replays the same result');
   assert.equal(await redis.get('free-games:'+a),1,'Retry does not use another free match');
+});
+
+test('airtime streak: one day per Lagos day, milestones only while the programme is on', async () => {
+  const lib = load('app/lib/airtimeStreak.ts');
+  const day = n => Date.parse('2026-12-0' + n + 'T12:00:00Z');
+  env.AIRTIME_REWARDS_ENABLED = 'false';
+  assert.equal((await lib.recordPlayDay(a, day(1))).count, 1);
+  env.AIRTIME_REWARDS_ENABLED = 'true'; env.AIRTIME_STREAK_ENABLED = 'true';
+  try {
+    assert.equal((await lib.recordPlayDay(a, day(1) + 3600e3)).count, 1, 'A second match the same day adds nothing');
+    assert.equal((await lib.recordPlayDay(a, day(2))).count, 2);
+    assert.equal((await lib.recordPlayDay(a, day(3))).count, 3);
+    assert.deepEqual(Object.keys(await redis.hgetall('airtime:reached:' + a)).sort(), ['2', '3']);
+    assert.equal((await lib.recordPlayDay(a, day(5))).count, 1, 'A missed day restarts the streak');
+    assert.equal((await lib.getPlayStreak(a)).longest, 3);
+    // 23:30 UTC is already the next day in Lagos.
+    assert.equal(lib.lagosDay(Date.parse('2026-12-05T23:30:00Z')), '2026-12-06');
+  } finally { env.AIRTIME_REWARDS_ENABLED = 'false'; env.AIRTIME_STREAK_ENABLED = 'false'; }
+});
+
+test('airtime claim: needs a confirmed session, a Nigerian number, a reached milestone and a verified identity, once per identity', async () => {
+  const route = load('app/api/airtime/route.ts');
+  const body = (over = {}) => ({ address: a, milestone: 2, phone: '0803 123 4567', network: 'mtn', ...over });
+  const original = client.readContract;
+  let rootFor = () => '0x0000000000000000000000000000000000000000';
+  client.readContract = async ({ args }) => rootFor(args[0]);
+  env.AIRTIME_REWARDS_ENABLED = 'true'; env.AIRTIME_STREAK_ENABLED = 'true';
+  try {
+    const cookie = await session(a);
+    assert.equal((await route.POST(request(body(), await gameSession(a)))).status, 401, 'A gameplay session cannot claim money');
+    assert.equal((await route.POST(request(body({ phone: '+44 7700 900123' }), cookie))).status, 400, 'Nigeria only');
+    assert.equal((await route.POST(request(body(), cookie))).status, 403, 'Milestone not reached');
+    await redis.hset('airtime:reached:' + a, { '2': Date.now() });
+    assert.equal((await route.POST(request(body(), cookie))).status, 403, 'Unverified identity');
+    rootFor = () => a;
+    const ok = await route.POST(request(body({ phone: '+2348031234567' }), cookie));
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).amountNgn, 100);
+    // A second wallet linked to the same GoodDollar identity cannot collect it again.
+    rootFor = () => a;
+    await redis.hset('airtime:reached:' + b, { '2': Date.now() });
+    assert.equal((await route.POST(request(body({ address: b }), await session(b)))).status, 409);
+    const [row] = await load('app/lib/airtimeStreak.ts').listAirtimeRewards();
+    assert.equal(row.phone, '08031234567'); assert.equal(row.status, 'queued'); assert.equal(row.root, a);
+    const view = await (await route.GET(request(null, '', 'https://offline.invalid/api/airtime?address=' + a, 'GET'))).json();
+    assert.equal(view.milestones[0].claim.status, 'queued');
+    assert.equal(JSON.stringify(view).includes('0803'), false, 'The public view never carries the number');
+  } finally { client.readContract = original; env.AIRTIME_REWARDS_ENABLED = 'false'; env.AIRTIME_STREAK_ENABLED = 'false'; }
+});
+
+test('welcome airtime: verified + claimed G$ today, once per identity, runs without the streak ladder, never needs a vote', async () => {
+  const route = load('app/api/airtime/route.ts');
+  const body = (over = {}) => ({ address: a, milestone: 1, phone: '0803 765 4321', network: 'airtel', ...over });
+  const original = client.readContract;
+  let root = '0x0000000000000000000000000000000000000000', entitlement = 5n;
+  client.readContract = async ({ functionName }) => functionName === 'checkEntitlement' ? entitlement : root;
+  env.AIRTIME_REWARDS_ENABLED = 'true'; env.AIRTIME_STREAK_ENABLED = 'false';
+  try {
+    const cookie = await session(a);
+    assert.equal((await route.POST(request(body(), cookie))).status, 403, 'Unverified');
+    root = a;
+    assert.equal((await route.POST(request(body(), cookie))).status, 403, 'Verified but has not claimed G$ today');
+    assert.equal((await route.POST(request(body({ milestone: 2 }), cookie))).status, 403, 'Streak ladder is off');
+    entitlement = 0n;
+    const ok = await route.POST(request(body(), cookie));
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).amountNgn, 100);
+    assert.equal((await route.POST(request(body({ address: b }), await session(b)))).status, 409, 'Once per GoodDollar identity');
+    const view = await (await route.GET(request(null, '', 'https://offline.invalid/api/airtime?address=' + a, 'GET'))).json();
+    assert.equal(view.enabled, false, 'Streak ladder hidden');
+    assert.equal(view.welcome.claim.status, 'queued');
+  } finally { client.readContract = original; env.AIRTIME_REWARDS_ENABLED = 'false'; }
+});
+
+test('airtime send: success clears the number, unknown stays pending until checked, failure refunds the cap, never sent twice', async () => {
+  const lib = load('app/lib/airtimeStreak.ts');
+  const fp = load('app/lib/falconpay.ts');
+  const realBuy = fp.buyAirtime, realStatus = fp.airtimeStatus;
+  let buys = 0, next = 'success';
+  fp.buyAirtime = async ({ reference }) => { buys++; return { state: next, reference }; };
+  fp.airtimeStatus = async (reference) => ({ state: 'success', reference });
+  const reward = async (id, ngn) => { await redis.set('airtime:reward:' + id, { id, address: a, root: a, milestone: 2, amountNgn: ngn, phone: '08031234567', phoneLast4: '4567', network: 'mtn', status: 'queued', attempts: 0, createdAt: 1, updatedAt: 1 }); return id; };
+  try {
+    const one = await lib.sendAirtimeReward(await reward('a'.repeat(16), 100), a);
+    assert.equal(one.status, 'sent'); assert.equal(one.phone, null);
+    await assert.rejects(lib.sendAirtimeReward('a'.repeat(16), a), /sent/, 'A sent reward cannot be bought again');
+    next = 'pending';
+    const two = await lib.sendAirtimeReward(await reward('b'.repeat(16), 200), a);
+    assert.equal(two.status, 'pending');
+    await assert.rejects(lib.sendAirtimeReward('b'.repeat(16), a), /pending/, 'Pending is checked, never re-bought');
+    assert.equal((await lib.checkAirtimeReward('b'.repeat(16))).status, 'sent');
+    next = 'failed';
+    const day = lib.lagosDay();
+    const before = Number(await redis.get('airtime:spent:' + day));
+    assert.equal((await lib.sendAirtimeReward(await reward('c'.repeat(16), 500), a)).status, 'failed');
+    assert.equal(Number(await redis.get('airtime:spent:' + day)), before, 'A confirmed failure gives the cap back');
+    env.AIRTIME_DAILY_CAP_NGN = '400';
+    next = 'success';
+    await assert.rejects(lib.sendAirtimeReward('c'.repeat(16), a), /cap/);
+    assert.equal(buys, 3);
+  } finally { fp.buyAirtime = realBuy; fp.airtimeStatus = realStatus; delete env.AIRTIME_DAILY_CAP_NGN; }
 });

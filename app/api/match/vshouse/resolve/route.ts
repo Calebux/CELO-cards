@@ -20,6 +20,7 @@ import {
 } from "../../../../lib/houseDifficulty";
 import { readOwnedPremium, stripUnownedPremium } from "../../../../lib/premiumOwnership";
 import { recordHouseMatchActivity } from "../../../../lib/opsActivity";
+import { recordPlayDay } from "../../../../lib/airtimeStreak";
 import { claimCardProgressRound, recordResolvedCardPerformance } from "../../../../lib/cardProgressServer";
 import { sanitizePlayerName } from "../../../../lib/rateLimit";
 
@@ -342,6 +343,9 @@ export async function POST(req: NextRequest) {
         { kind: "house", won: playerWon, difficulty: aiDifficulty },
         sanitizedPlayerName,
       );
+
+      // A finished House match is what counts a day toward the airtime streak.
+      await recordPlayDay(addr).catch(() => {});
 
       await recordHouseMatchActivity({
         matchId,

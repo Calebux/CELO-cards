@@ -6,6 +6,7 @@ import { useSignMessage } from "wagmi";
 import { useAccount } from "wagmi";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { buildOpsAuthMessage, isOpsAllowed } from "../../lib/admin";
+import { AirtimeOpsPanel } from "../../components/AirtimeOpsPanel";
 
 type BalanceResponse = {
   goodBuilders: import("../../lib/goodbuildersMetrics").GoodBuildersMetrics | null;
@@ -271,6 +272,7 @@ export default function OpsPage() {
 
         {goodBuilders?.season && <SeasonTable season={goodBuilders.season} wallets={goodBuilders.wallets} verified={goodBuilders.verifiedWallets} />}
 
+        <AirtimeOpsPanel />
       </div>
     </div>
   );

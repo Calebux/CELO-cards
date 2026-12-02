@@ -8,6 +8,7 @@ import { SIGNUPS_CONTRACT, SIGNUPS_ABI } from "../lib/signupsContract";
 import { formatUnits } from "viem";
 import { useGameStore } from "../lib/gameStore";
 import { isUserRejectedTx } from "../lib/txErrors";
+import { VotePrompt, WelcomeAirtime } from "./ClaimFollowUps";
 
 export function ClaimGDollar() {
   const { address, isConnected } = useAccount();
@@ -209,6 +210,15 @@ export function ClaimGDollar() {
         <p style={{ fontSize: 9, color: "#6b7280", lineHeight: "13px" }}>
           {isWhitelisted === undefined ? "Checking identity…" : "Checking eligibility…"}
         </p>
+      )}
+
+      {/* Verified and claimed (now or earlier today): the vote ask and the
+          welcome airtime. Separate on purpose — the airtime never needs a vote. */}
+      {address && (isSuccess || (isWhitelisted === true && entitlement === 0n)) && (
+        <>
+          <WelcomeAirtime address={address} />
+          <VotePrompt address={address} />
+        </>
       )}
 
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>

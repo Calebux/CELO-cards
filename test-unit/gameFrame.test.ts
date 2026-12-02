@@ -131,6 +131,7 @@ test("gameFrame: every frame marks itself so nested frames can skip", () => {
 const OVERLAY_INHERITS_FRAME: Record<string, string> = {
   "components/NextFightReveal.tsx": "rendered inside the gameplay canvas",
   "components/TransferFundsModal.tsx": "rendered inside the profile page frame",
+  "components/ClaimFollowUps.tsx": "rendered inside the profile page frame (the G$ claim card)",
   "components/DailyReward.tsx": "web-only provider tree; not mounted in MiniPay",
   "components/VerifyPromptModal.tsx": "web-only provider tree; not mounted in MiniPay",
   "components/ReverifyModal.tsx": "web-only provider tree; not mounted in MiniPay",
