@@ -18,6 +18,7 @@ import { useGameStore } from "../lib/gameStore";
 import { parkReferralFromUrl } from "../lib/referralPark";
 import { usePortraitSound } from "./usePortraitSound";
 import { usePortraitArenaAudio } from "./usePortraitArenaAudio";
+import { FirstStepsPrompt } from "../components/VerifyPromptModal";
 
 type Stage = HubPage | "fighter" | "opponent" | "loadout" | "combat" | "result" | "starting" | "lobby" | "waiting";
 type CardOrigin = { x: number; y: number; width: number; height: number };
@@ -436,6 +437,8 @@ export default function PortraitPrototype({ reviewMode = true }: { reviewMode?: 
         <p className={s.srOnly} role="status">{announcement}</p>
       </div>
 
+      {/* Verify → claim G$ → ₦100 airtime → vote. Home screen only: never mid-match, and the profile already has the G$ card. */}
+      {stage === "home" && !sheet && account.connected && !account.miniPay && account.address && <FirstStepsPrompt address={account.address} playerName={account.playerName} />}
       {sheet?.kind === "help" && <PortraitLearn close={() => setSheet(null)} practice={hub && !live.saved ? () => { setSheet(null); reset(); } : undefined} reducedMotion={reduced || systemReduced} />}
       {sheet && sheet.kind !== "help" && <SheetDialog cardPopup={sheet.kind === "card"} origin={sheet.kind === "card" ? sheet.origin : undefined} reducedMotion={reduced || systemReduced} title={sheet.kind === "card" ? sheet.card.name : sheet.kind === "review" ? "Your order. Your call." : sheet.kind === "exit" ? liveSession || live.saved ? "Leave this arena?" : "Leave this practice?" : "Five moves ahead."} close={() => setSheet(null)}>
         {inspected && <>
