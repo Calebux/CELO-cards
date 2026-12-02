@@ -40,6 +40,13 @@ export function VerifyPromptModal() {
   const { address, isConnected } = useAccount();
   const pathname = usePathname() ?? "/";
   const playerName = useGameStore((s) => s.playerName);
+  if (isMiniPay() || !isConnected || !address || !playerName) return null;
+  if (QUIET_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"))) return null;
+  return <FirstStepsPrompt address={address} playerName={playerName} />;
+}
+
+/** The pop-up itself; the caller decides where it may appear. Shared with the portrait UI. */
+export function FirstStepsPrompt({ address, playerName }: { address: `0x${string}`; playerName: string }) {
   const markOnboardingStep = useGameStore((s) => s.markOnboardingStep);
   const status = useGoodDollarStatus();
   const verified = status?.status === "verified";
@@ -52,8 +59,8 @@ export function VerifyPromptModal() {
 
   const { data: entitlement, refetch } = useReadContract({
     address: UBISCHEME_CONTRACT, abi: UBISCHEME_ABI, functionName: "checkEntitlement",
-    args: address ? [address] : undefined, chainId: celo.id,
-    query: { enabled: !!address && verified },
+    args: [address], chainId: celo.id,
+    query: { enabled: verified },
   });
   const { writeContract, data: txHash, isPending, error: claimError, reset } = useWriteContract();
   const { isLoading: isConfirming, isSuccess: claimedNow } = useWaitForTransactionReceipt({ hash: txHash });
@@ -63,7 +70,6 @@ export function VerifyPromptModal() {
   useEffect(() => { if (claimError) setError(isUserRejectedTx(claimError) ? "Claim cancelled." : "Claim failed. You may need a little CELO for gas — try again from your Profile."); }, [claimError]);
 
   useEffect(() => {
-    if (!address) return;
     try { setSnoozed(window.localStorage.getItem(LATER_KEY + address.toLowerCase()) === lagosDay()); } catch { setSnoozed(false); }
     let cancelled = false;
     fetch(`/api/airtime?address=${address.toLowerCase()}`, { cache: "no-store" })
@@ -79,8 +85,7 @@ export function VerifyPromptModal() {
     return () => window.clearTimeout(t);
   }, []);
 
-  if (!ready || isMiniPay() || !isConnected || !address || !playerName) return null;
-  if (QUIET_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"))) return null;
+  if (!ready) return null;
   // undefined = chain or API read still in flight: never flash at a finished player.
   if (status === undefined || view === undefined) return null;
 

@@ -58,6 +58,22 @@ export default async function RootLayout({
     set:function(v){if(v&&!v.getAppVersion)v.getAppVersion=_noop;_val=v||{};}
   });
 })();` }} />
+        {/* Phones on the web get the upright mobile version at /portrait instead
+            of the rotated desktop game. Only from the landing page, before
+            first paint so the sideways game never flashes. Query string and
+            hash are kept (referral links). Never in MiniPay. ?full=1 opts a
+            browser out for good. */}
+        {!isMiniPayUA && <script dangerouslySetInnerHTML={{ __html: `(function(){
+  try{
+    if(location.pathname!=='/')return;
+    if(/[?&]full=1/.test(location.search)){localStorage.setItem('ao:full-site','1');return;}
+    if(localStorage.getItem('ao:full-site')==='1')return;
+    if(localStorage.getItem('ao:minipay')==='1'||sessionStorage.getItem('ao:minipay')==='1')return;
+    if(window.ethereum&&window.ethereum.isMiniPay)return;
+    var phone=window.matchMedia('(pointer: coarse)').matches&&Math.min(screen.width,screen.height)<600;
+    if(phone)location.replace('/portrait'+location.search+location.hash);
+  }catch(e){}
+})();` }} />}
         {/* Compute viewport scale before first paint so the 1440×823 design
             is visually in position immediately — eliminates the LCP delay
             caused by the React useEffect running after JS parses (~3s mobile) */}
