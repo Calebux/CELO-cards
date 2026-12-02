@@ -65,7 +65,7 @@ const INPUT: CSSProperties = {
 };
 
 /** ₦100 welcome airtime offer. Renders nothing while airtime rewards are off. */
-export function WelcomeAirtime({ address }: { address: string }) {
+export function WelcomeAirtime({ address, onClaimed }: { address: string; onClaimed?: () => void }) {
   const [view, setView] = useState<AirtimeView | null>(null);
   const [phone, setPhone] = useState("");
   const [network, setNetwork] = useState("");
@@ -99,6 +99,7 @@ export function WelcomeAirtime({ address }: { address: string }) {
       if (!res.ok) throw new Error(data.error ?? "Couldn't collect your airtime.");
       setMessage(`₦${welcome.ngn} airtime is on its way. It can take up to a day.`);
       await load();
+      onClaimed?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't collect your airtime.");
     } finally {
