@@ -9,6 +9,7 @@ import { PortraitMatchRecord, PortraitLeaderboard } from "./PortraitRecords";
 import s from "./hub.module.css";
 import PortraitSeasonPass, { SeasonPassTile, SeasonPassCallout } from "./PortraitSeasonPass";
 import PortraitDailyClaim from "./PortraitDailyClaim";
+import PortraitAirtimeStreak from "./PortraitAirtimeStreak";
 import { PortraitPlayerProgress, PortraitReferrals, PortraitRewards } from "./PortraitRewards";
 import PortraitTrading from "./PortraitTrading";
 import { PortraitOpenRooms } from "./PortraitMatchLobby";
@@ -67,6 +68,7 @@ export default function PortraitHub({ page, navigate, play, playLive, inspect, h
         <button className={`${s.action} ${s.primary}`} onClick={() => navigate("create")}><HubIcon name="add" /><span>CREATE MATCH<small>Start here · Play against the House</small></span><HubIcon name="chevron_right" /></button>
         <div className={s.quickActions}>{tile("join", "group", "JOIN MATCH")}{tile("tournament", "emoji_events", "HOUSE EVENT")}</div>
         <PortraitDailyClaim key={account.address} signIn={() => navigate("profile")} />
+        <PortraitAirtimeStreak />
         <div className={s.sectionTitle}><h2>PLAYER HUB</h2><span>YOUR ARENA</span></div>
         <div className={s.quickActions}>{tile("leaderboard", "leaderboard", "LEADERBOARD")}{tile("profile", "person", "PROFILE")}{tile("market", "shopping_bag", "BLACK MARKET")}<SeasonPassTile open={() => navigate("season-pass")} /></div>
         {!account.miniPay && <a href="/support" className={`${s.action} ${s.supportAction}`}><HubIcon name="how_to_vote" /><span>SUPPORT ACTION ORDER<small>Vote with your existing wallet · GoodBuilders S5</small></span><HubIcon name="chevron_right" /></a>}
@@ -93,6 +95,7 @@ export default function PortraitHub({ page, navigate, play, playLive, inspect, h
       <PortraitAccount />
       {!account.miniPay && <a href="/support" className={`${s.action} ${s.supportAction}`}><HubIcon name="how_to_vote" /><span>SUPPORT ACTION ORDER<small>Your GoodBuilders community vote</small></span><HubIcon name="chevron_right" /></a>}
       <PortraitDailyClaim key={account.address} signIn={() => void account.signIn()} />
+      <PortraitAirtimeStreak />
       <section className={`${s.panel} ${s.identity}`}><div className={s.avatar}><img src={fighter.portrait} alt={fighter.name} /></div><div><span className={s.rank}>{account.connected ? "PLAYER" : "GUEST"}</span><h2>{playerName}</h2><p>{fighter.name} · {fighter.className}</p><button onClick={() => navigate("settings")}>EDIT PROFILE <HubIcon name="edit" /></button></div></section>
       <SeasonPassCallout open={() => navigate("season-pass")} />
       <PortraitMatchRecord summary />

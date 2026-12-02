@@ -19,6 +19,7 @@ import { useMatchActionAuth } from "../../lib/useMatchActionAuth";
 import { maxDifficultyForPremiumCount, PREMIUM_CARDS_FOR_HARD } from "../../lib/houseDifficulty";
 
 const OnboardingCoach = dynamic(() => import("../../components/OnboardingCoach").then(m => ({ default: m.OnboardingCoach })), { ssr: false });
+const AirtimeStreakBadge = dynamic(() => import("../../components/AirtimeStreakBadge").then(m => ({ default: m.AirtimeStreakBadge })), { ssr: false });
 const WalletSection = dynamic(() => import("../../components/WalletSection").then(m => ({ default: m.WalletSection })), { ssr: false, loading: () => <div style={{ width: 220, height: 40 }} /> });
 const WagerModal = dynamic(() => import("../../components/WagerModal").then(m => ({ default: m.WagerModal })), { ssr: false });
 const SeasonPassModal = dynamic(() => import("../../components/SeasonPassModal").then(m => ({ default: m.SeasonPassModal })), { ssr: false });
@@ -432,6 +433,7 @@ export default function CreateMatch() {
         </div>
 
         <OnboardingCoach style={{ position: "absolute", top: `calc(${safeTop} + 76px)`, right: 18, zIndex: 12 }} />
+        <AirtimeStreakBadge style={{ position: "absolute", top: `calc(${safeTop} + 76px)`, left: 18 }} />
 
         {/* Match Resume Banner */}
         {effectiveResumeRoute && (
