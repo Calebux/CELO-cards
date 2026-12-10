@@ -25,6 +25,7 @@ type RedisLike = {
     ...members: { score: number; member: string }[]
   ): Promise<number | null>;
   zscore(key: string, member: string): Promise<number | null>;
+  zrem(key: string, ...members: string[]): Promise<number>;
   zincrby(key: string, increment: number, member: string): Promise<number>;
   zcount(key: string, min: number | string, max: number | string): Promise<number>;
   zcard(key: string): Promise<number>;
@@ -36,6 +37,7 @@ type RedisLike = {
   ): Promise<T[]>;
   hset(key: string, kv: Record<string, unknown>): Promise<number>;
   hsetnx(key: string, field: string, value: unknown): Promise<number>;
+  hget<T = string>(key: string, field: string): Promise<T | null>;
   hgetall<T = Record<string, string>>(key: string): Promise<T | null>;
   lpush(key: string, ...values: string[]): Promise<number>;
   lrange<T>(key: string, start: number, end: number): Promise<T[]>;
@@ -103,6 +105,7 @@ function createDisabledRedis(): RedisLike {
       warn();
       return null;
     },
+    async zrem() { warn(); return 0; },
     async zincrby() {
       warn();
       return 0;
@@ -130,6 +133,7 @@ function createDisabledRedis(): RedisLike {
       warn();
       return 1;
     },
+    async hget<T>() { warn(); return null as T | null; },
     async hgetall<T>() {
       warn();
       return null as T | null;
