@@ -2,7 +2,7 @@
 .page button { cursor: pointer; }
 .page button:disabled { opacity: .45; cursor: default; }
 .walletAddress { overflow-wrap: anywhere; }
-.walletAddress small { display: block; font-size: 10px; color: #8ea9bf; margin-top: 5px; }
+.walletAddress small { display: block; font-size: 10px; color: #8ea9bf; margin-top: 5px; -webkit-user-select: all; user-select: all; }
 .balances { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 16px 0; }
 .balances > div { border: 1px solid #56a4cb44; background: #0f172acc; padding: 12px; }
 .balances strong { display: block; font-size: 22px; color: #b9e7f4; overflow-wrap: anywhere; }

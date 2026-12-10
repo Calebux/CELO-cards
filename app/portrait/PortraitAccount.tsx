@@ -16,12 +16,55 @@ export function PortraitSignIn() {
   </>;
 }
 
+/**
+ * One tap to copy the wallet address, for receiving G$ or pasting it into
+ * another app. Web only: MiniPay's review forbids showing addresses.
+ */
+function CopyAddress({ address }: { address: string }) {
+  const [copied, setCopied] = useState<"yes" | "failed" | null>(null);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(null), 2500);
+    return () => clearTimeout(t);
+  }, [copied]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopied("yes");
+    } catch {
+      // Older in-app browsers block the clipboard API: fall back to a hidden field.
+      try {
+        const field = document.createElement("textarea");
+        field.value = address;
+        field.setAttribute("readonly", "");
+        field.style.position = "fixed";
+        field.style.opacity = "0";
+        document.body.appendChild(field);
+        field.select();
+        const ok = document.execCommand("copy");
+        field.remove();
+        setCopied(ok ? "yes" : "failed");
+      } catch {
+        setCopied("failed");
+      }
+    }
+  };
+  return <>
+    <button type="button" className={s.helpButton} onClick={() => void copy()} aria-label="Copy wallet address">
+      <span className="material-icons" aria-hidden="true">{copied === "yes" ? "check" : "content_copy"}</span>
+      {copied === "yes" ? "Address copied" : "Copy wallet address"}
+    </button>
+    {copied === "failed" && <p className={s.notice} role="status">Couldn&apos;t copy. Press and hold the address above to copy it.</p>}
+  </>;
+}
+
 export function PortraitAccount() {
   const account = usePortraitAccount();
   return <section className={s.panel} aria-label="Player account">
     <h2>{account.connected ? "YOUR WALLET" : "YOUR ARENA. YOUR ACCOUNT."}</h2>
     {!account.connected ? <PortraitSignIn /> : <>
       <p className={s.walletAddress}>{account.playerName || "PLAYER"}{!account.miniPay && <small>{account.address}</small>}</p>
+      {!account.miniPay && account.address && <CopyAddress address={account.address} />}
       <div className={`${s.balances} ${account.miniPay ? s.stableBalances : ""}`}>{account.miniPay ? account.stableBalances.map(coin => <div key={coin.key}><strong>{coin.display}</strong><span>{coin.symbol}</span></div>) : <><div><strong>{account.gdollarBalance}</strong><span>G$</span></div><div><strong>{account.celoBalance}</strong><span>CELO</span></div></>}</div>
       {!account.miniPay && <div className={s.verification}>
         <span className="material-icons" aria-hidden="true">{account.verified ? "verified_user" : "fingerprint"}</span>
