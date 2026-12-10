@@ -3,6 +3,10 @@
     {
       "path": "/api/cron/welcome-sweep",
       "schedule": "*/30 * * * *"
+    },
+    {
+      "path": "/api/cron/referrals",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

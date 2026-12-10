@@ -23,6 +23,14 @@ export async function recordMatchHistory(address: string, record: ServerMatchRec
   // Prepend newest, cap at 50 records, 90-day TTL
   const updated = [record, ...existing.filter(r => r.id !== record.id)].slice(0, 50);
   await redis.set(key, updated, { ex: 60 * 60 * 24 * 90 });
+  // A finished match may be the last thing a pending referral was waiting for.
+  // Run after the response so a chain read never slows the result screen.
+  try {
+    const { after } = await import("next/server");
+    after(() => import("./referralLedger").then((m) => m.settleIfPending(address)).catch(() => {}));
+  } catch {
+    // Outside a request (scripts, tests): the cron sweep settles it instead.
+  }
 }
 
 export async function getMatchHistory(address: string): Promise<ServerMatchRecord[]> {
@@ -65,16 +73,20 @@ export async function recordMatchResult(params: {
   won: boolean;
   pointsEarned: number;
   leaderboard: LeaderboardTab;
+  /** false for bonus points (referrals): adds points without a win or loss. */
+  countsAsMatch?: boolean;
 }) {
-  const { playerAddress, playerName, won, pointsEarned, leaderboard } = params;
+  const { playerAddress, playerName, won, pointsEarned, leaderboard, countsAsMatch = true } = params;
   const addr = playerAddress.toLowerCase();
   const data = await readLeaderboard();
   const now = Date.now();
 
   function upsert(map: Record<string, PlayerEntry>) {
     const existing = map[addr] ?? { address: addr, wins: 0, losses: 0, points: 0, lastSeen: now };
-    existing.wins += won ? 1 : 0;
-    existing.losses += won ? 0 : 1;
+    if (countsAsMatch) {
+      existing.wins += won ? 1 : 0;
+      existing.losses += won ? 0 : 1;
+    }
     existing.points += pointsEarned;
     existing.lastSeen = now;
     if (playerName?.trim()) existing.name = playerName.trim().slice(0, 24);

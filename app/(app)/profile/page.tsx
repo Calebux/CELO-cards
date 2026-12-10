@@ -1,6 +1,7 @@
 "use client";
 
 import { playerFetch } from "../../lib/playerFetch";
+import { GoodCashCashOut } from "../../components/GoodCashCashOut";
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -99,7 +100,7 @@ export default function ProfilePage() {
   const [streakMsg, setStreakMsg] = useState<string | null>(null);
   const [passInfo, setPassInfo] = useState<{ active: boolean; expiry: number | null; plan: string | null } | null>(null);
   const [showSeasonPassModal, setShowSeasonPassModal] = useState(false);
-  const [referralData, setReferralData] = useState<{ code: string; link?: string; referredBy: string | null; referrals: string[]; totalBonusEarned: number } | null>(null);
+  const [referralData, setReferralData] = useState<{ code: string; link?: string; referredBy: string | null; referrals: string[]; totalBonusEarned: number; counted?: number; pending?: number; status?: "none" | "pending" | "counted" | "not-counted"; reward?: { counted: number; perReward: number; towardNext: number; nextRewardG: number | null; paidCount: number; paidG: number } | null } | null>(null);
   const [referralInput, setReferralInput] = useState("");
   const [referralSubmitting, setReferralSubmitting] = useState(false);
   const [referralMsg, setReferralMsg] = useState<string | null>(null);
@@ -242,7 +243,7 @@ export default function ProfilePage() {
   useEffect(() => {
     if (!address || !showReferrals) return;
     fetch(`/api/referral?address=${address.toLowerCase()}`)
-      .then(r => r.ok ? r.json() as Promise<{ code: string; link?: string; referredBy: string | null; referrals: string[]; totalBonusEarned: number }> : null)
+      .then(r => r.ok ? r.json() as Promise<{ code: string; link?: string; referredBy: string | null; referrals: string[]; totalBonusEarned: number; counted?: number; pending?: number; status?: "none" | "pending" | "counted" | "not-counted"; reward?: { counted: number; perReward: number; towardNext: number; nextRewardG: number | null; paidCount: number; paidG: number } | null }> : null)
       .then(data => { if (data) setReferralData(data); })
       .catch(() => {});
   }, [address, showReferrals]);
@@ -257,13 +258,15 @@ export default function ProfilePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ address, code: referralInput.trim() }),
       });
-      const data = await res.json() as { ok?: boolean; error?: string; refereeBonus?: number };
+      const data = await res.json() as { ok?: boolean; error?: string; status?: "pending" | "counted" };
       if (data.ok) {
-        setReferralMsg(`Referral applied! +${data.refereeBonus ?? 50} pts bonus`);
+        setReferralMsg(data.status === "counted"
+          ? "Invite applied! +50 pts added"
+          : "Invite applied! Verify and finish a match to get your +50 pts");
         setReferralInput("");
         // Refresh referral data
         fetch(`/api/referral?address=${address.toLowerCase()}`)
-          .then(r => r.ok ? r.json() as Promise<{ code: string; referredBy: string | null; referrals: string[]; totalBonusEarned: number }> : null)
+          .then(r => r.ok ? r.json() as Promise<{ code: string; link?: string; referredBy: string | null; referrals: string[]; totalBonusEarned: number; counted?: number; pending?: number; status?: "none" | "pending" | "counted" | "not-counted"; reward?: { counted: number; perReward: number; towardNext: number; nextRewardG: number | null; paidCount: number; paidG: number } | null }> : null)
           .then(d => { if (d) setReferralData(d); })
           .catch(() => {});
       } else {
@@ -469,6 +472,7 @@ export default function ProfilePage() {
 
             {/* G$ UBI Claim — hidden in MiniPay (USDT-only env) */}
             {!isMp && <ClaimGDollar />}
+            {!isMp && <GoodCashCashOut />}
             {!isMp && <button onClick={() => window.location.assign("/support")} style={{ width: "100%", marginTop: 12, padding: "14px 10px", background: "#102337", border: "1px solid #56a4cb70", color: "#b9e7f4", fontSize: 12, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>SUPPORT ACTION ORDER · VOTE ↗</button>}
 
             {/* Withdraw — web only. A Web3Auth wallet has no seed phrase to
@@ -818,30 +822,46 @@ export default function ProfilePage() {
                     )}
                   </div>
                   <div style={{ fontSize: 8, color: "#475569", marginTop: 3 }}>
-                    Earn +100 pts for each friend who joins through your link · code {referralData?.code ?? addressToCode(address)}
+                    Earn +100 pts for each new friend who verifies and finishes a match · code {referralData?.code ?? addressToCode(address)}
                   </div>
                 </div>
                 {/* Stats row */}
                 {referralData && (
                   <div style={{ display: "flex", gap: 12, marginBottom: 10 }}>
                     <div style={{ flex: 1, textAlign: "center" }}>
-                      <div style={{ fontSize: 14, fontWeight: 800, color: "#56a4cb" }}>{referralData.referrals.length}</div>
-                      <div style={{ fontSize: 8, color: "#475569" }}>Referred</div>
+                      <div style={{ fontSize: 14, fontWeight: 800, color: "#56a4cb" }}>{referralData.counted ?? referralData.referrals.length}</div>
+                      <div style={{ fontSize: 8, color: "#475569" }}>{referralData.pending ? `Counted · ${referralData.pending} on the way` : "Counted"}</div>
                     </div>
                     <div style={{ flex: 1, textAlign: "center" }}>
                       <div style={{ fontSize: 14, fontWeight: 800, color: "#fbbf24" }}>+{referralData.totalBonusEarned}</div>
                       <div style={{ fontSize: 8, color: "#475569" }}>Pts Earned</div>
                     </div>
                     <div style={{ flex: 1, textAlign: "center" }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: referralData.referredBy ? "#4ade80" : "#475569" }}>{referralData.referredBy ? "Yes" : "No"}</div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: referralData.referredBy ? "#4ade80" : "#475569" }}>{referralData.referredBy ? (referralData.status === "pending" ? "Pending" : "Yes") : "No"}</div>
                       <div style={{ fontSize: 8, color: "#475569" }}>Referred By</div>
+                    </div>
+                  </div>
+                )}
+                {/* G$ reward progress: only present while automatic payouts are on */}
+                {referralData?.reward && (
+                  <div style={{ marginBottom: 10 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "#94a3b8", marginBottom: 4 }}>
+                      <span>{referralData.reward.towardNext}/{referralData.reward.perReward} friends to your next reward</span>
+                      <span style={{ color: "#4ade80", fontWeight: 800 }}>{referralData.reward.nextRewardG ? `${referralData.reward.nextRewardG.toLocaleString()} G$` : "G$ reward"}</span>
+                    </div>
+                    <div style={{ height: 6, background: "rgba(255,255,255,0.08)", borderRadius: 3, overflow: "hidden" }}>
+                      <div style={{ width: `${(referralData.reward.towardNext / referralData.reward.perReward) * 100}%`, height: "100%", background: "#4ade80" }} />
+                    </div>
+                    <div style={{ fontSize: 8, color: "#475569", marginTop: 4 }}>
+                      Paid to your wallet automatically · cash out to your bank with GoodCash
+                      {referralData.reward.paidCount > 0 && ` · ${referralData.reward.paidG.toLocaleString()} G$ earned so far`}
                     </div>
                   </div>
                 )}
                 {/* Apply code (only if not already referred) */}
                 {!referralData?.referredBy && (
                   <div>
-                    <div style={{ fontSize: 9, color: "#6b7280", marginBottom: 4 }}>Have a code? Enter it for +50 pts</div>
+                    <div style={{ fontSize: 9, color: "#6b7280", marginBottom: 4 }}>Have a code? Enter it, then verify and finish a match for +50 pts</div>
                     <div style={{ display: "flex", gap: 6, overflow: "hidden" }}>
                       <input
                         value={referralInput}

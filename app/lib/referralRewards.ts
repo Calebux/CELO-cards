@@ -31,6 +31,14 @@ import { getReferral } from "./referral";
 /** Naira paid per qualified referral. */
 export const REFERRAL_REWARD_NGN = 700;
 
+/**
+ * RETIRED 2026-12-10. Replaced by automatic G$ milestones (lib/referralPayout):
+ * ₦500 of G$ per counted friend, paid every 10, which players cash out with
+ * GoodCash. From this date no NEW referral qualifies for ₦700. Referrals that
+ * qualified before stay on the ops screen so what is owed can still be settled.
+ */
+export const CASH_REFERRALS_RETIRED_AT = Date.parse("2026-12-10T00:00:00Z");
+
 const YEAR = 365 * 24 * 60 * 60;
 const qualifiedKey = (referee: string) => `referral:qualified:${referee.toLowerCase()}`;
 const qualifiedSetKey = (referrer: string) => `referral:qualified-set:${referrer.toLowerCase()}`;
@@ -80,7 +88,7 @@ function defaultClient(): PublicClient {
 export type QualifyResult =
   | { qualified: true; record: QualifiedReferral; alreadyRecorded: boolean }
   // "no-pass" is retained so anything persisted under the old rule still parses.
-  | { qualified: false; reason: "no-referrer" | "not-verified" | "no-pass" | "same-identity" | "read-failed" };
+  | { qualified: false; reason: "no-referrer" | "not-verified" | "no-pass" | "same-identity" | "read-failed" | "retired" };
 
 /**
  * Decide whether a referee has earned their referrer the reward, and record it.
@@ -105,6 +113,8 @@ export async function evaluateReferralQualification(
 
   const existing = await redis.get<QualifiedReferral>(qualifiedKey(referee)).catch(() => null);
   if (existing) return { qualified: true, record: existing, alreadyRecorded: true };
+  // Retired: only referrals that qualified before the cutoff remain payable.
+  if (Date.now() >= CASH_REFERRALS_RETIRED_AT) return { qualified: false, reason: "retired" };
 
   const referral = await getReferral(referee);
   if (!referral.referredBy) return { qualified: false, reason: "no-referrer" };

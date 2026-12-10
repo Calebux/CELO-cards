@@ -1,14 +1,19 @@
 import { redis } from "./redis";
 
-const REFERRAL_BONUS_REFERRER = 100; // pts awarded to the person who referred
-const REFERRAL_BONUS_REFEREE = 50;   // pts awarded to the new user who was referred
+// Points are no longer paid here: an applied code is only PENDING until the
+// invitee is verified, new and has finished a match. See lib/referralLedger.
 const MAX_REFERRALS_PER_ADDRESS = 50;
+/** Same key lib/referralLedger reads; not imported, so the profile page can import this file. */
+const PENDING_SET = "referral:pending";
 
 export type ReferralData = {
   code: string;           // unique code for this address
   referredBy: string | null; // address that referred this user (null if none)
   referrals: string[];    // addresses this user has referred
   totalBonusEarned: number;
+  /** When this user took the invite (ms). Missing on referrals applied before
+   *  the ledger existed, which were paid at apply time. */
+  referredAt?: number;
 };
 
 /**
@@ -56,51 +61,51 @@ export async function getReferral(address: string): Promise<ReferralData> {
   };
 }
 
-/** Apply a referral code for a new user. Returns bonus points if successful. */
+/**
+ * Take an invite: record who invited this user, and when. Nothing is paid
+ * here. The invite is pending until lib/referralLedger counts it.
+ *
+ * First invite wins: a user who already took one can't switch to another.
+ */
 export async function applyReferral(
   newUserAddress: string,
   referralCode: string
-): Promise<{ ok: boolean; error?: string; referrerBonus: number; refereeBonus: number; referrerAddress?: string }> {
+): Promise<{ ok: boolean; error?: string; referrerAddress?: string }> {
   const newAddr = newUserAddress.toLowerCase();
 
-  // Find who owns this referral code (it's their first 8 hex chars)
-  // We store a code → address mapping so we can look up fast
   const referrerAddr = await redis.get<string>(`referral-code:${referralCode.toLowerCase()}`);
   if (!referrerAddr) {
-    return { ok: false, error: "Invalid referral code", referrerBonus: 0, refereeBonus: 0 };
+    return { ok: false, error: "Invalid referral code" };
   }
   if (referrerAddr === newAddr) {
-    return { ok: false, error: "Cannot refer yourself", referrerBonus: 0, refereeBonus: 0 };
+    return { ok: false, error: "Cannot refer yourself" };
   }
 
+  // NX lock so two tabs applying different codes at once can't both win.
+  const locked = await redis.set(`referral:apply-lock:${newAddr}`, referrerAddr, { nx: true, ex: 60 * 60 * 24 * 365 });
   const newUserData = await getReferral(newAddr);
-  if (newUserData.referredBy) {
-    return { ok: false, error: "Already used a referral code", referrerBonus: 0, refereeBonus: 0 };
+  if (newUserData.referredBy || locked === null) {
+    return { ok: false, error: "Already used a referral code" };
   }
 
   const referrerData = await getReferral(referrerAddr);
   if (referrerData.referrals.length >= MAX_REFERRALS_PER_ADDRESS) {
-    return { ok: false, error: "Referrer has reached their referral limit", referrerBonus: 0, refereeBonus: 0 };
+    await redis.del(`referral:apply-lock:${newAddr}`);
+    return { ok: false, error: "Referrer has reached their referral limit" };
   }
 
-  // Update both records
+  const now = Date.now();
   newUserData.referredBy = referrerAddr;
-  newUserData.totalBonusEarned += REFERRAL_BONUS_REFEREE;
-
+  newUserData.referredAt = now;
   referrerData.referrals = [...referrerData.referrals, newAddr];
-  referrerData.totalBonusEarned += REFERRAL_BONUS_REFERRER;
 
   await Promise.all([
     redis.set(`referral:${newAddr}`, newUserData, { ex: 60 * 60 * 24 * 365 }),
     redis.set(`referral:${referrerAddr}`, referrerData, { ex: 60 * 60 * 24 * 365 }),
+    redis.zadd(PENDING_SET, { nx: true }, { score: now, member: newAddr }),
   ]);
 
-  return {
-    ok: true,
-    referrerBonus: REFERRAL_BONUS_REFERRER,
-    refereeBonus: REFERRAL_BONUS_REFEREE,
-    referrerAddress: referrerAddr,
-  };
+  return { ok: true, referrerAddress: referrerAddr };
 }
 
 /**

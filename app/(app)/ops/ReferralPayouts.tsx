@@ -148,6 +148,9 @@ export function ReferralPayouts() {
           <h2 style={{ margin: "6px 0 0", fontSize: 22 }}>
             {data ? naira(data.totals.owedNgn) : "—"} owed
           </h2>
+          <p style={{ margin: "6px 0 0", fontSize: 12, color: "#fbbf24", lineHeight: 1.5 }}>
+            Retired 10 Dec 2026: no new referral qualifies for ₦700. Referrals now pay G$ automatically (₦5,000 of G$ per 10 counted friends). Settle what is still owed below.
+          </p>
           <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "#94a3b8", lineHeight: 1.5 }}>
             {data
               ? `${data.totals.qualified} qualified of ${data.totals.referred} referred · ${data.totals.paid} paid · ${naira(data.rewardNgn)} each`
