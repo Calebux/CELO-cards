@@ -11,7 +11,7 @@ import { isUserRejectedTx } from "../lib/txErrors";
  * Claims yesterday's bounty straight to the player's wallet.
  *
  * Replaces the Telegram link: winners are paid on-chain from the treasury and
- * can then move the G$ out via Profile → Send funds out. The signature proves
+ * can then cash the G$ out to a bank from Profile. The signature proves
  * they own the wallet — the server decides the amount from the frozen day, so
  * nothing here can influence what gets paid.
  */
