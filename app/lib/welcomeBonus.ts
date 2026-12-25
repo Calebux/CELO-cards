@@ -18,7 +18,7 @@ import { redis } from "./redis";
 import { GDOLLAR_CONTRACT, GDOLLAR_ABI, resolveGoodDollarIdentity } from "./gooddollar";
 
 /**
- * 100 G$ — the price of a season pass, so it is spendable rather than dust.
+ * 100 G$ — enough for a 90 G$ weekly pass, so it is spendable rather than dust.
  * A player who buys a pass with it produces a second on-chain interaction from
  * their own wallet, which is worth more than this one.
  */

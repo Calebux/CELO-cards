@@ -16,7 +16,7 @@
 //
 // WHAT ACTUALLY GATES THE MONEY
 //
-// The qualifying purchase is a 100 G$ weekly pass — a day or two of free daily
+// The qualifying purchase is a 90 G$ weekly pass — a day or two of free daily
 // claims, so it is not a cost barrier and is not meant to be. The real gate is
 // that GoodDollar verification is one-per-face: every qualified referral is a
 // distinct human who passed a liveness check. That uniqueness IS the product
@@ -96,7 +96,7 @@ export type QualifyResult =
  * A referral qualifies on VERIFICATION ALONE. It used to also require a season
  * pass, and in six weeks that produced 31 referrals and zero qualifiers — the
  * bar was not filtering bad referrals, it was stopping the programme working at
- * all. The pass was never the anti-abuse control either: at 100 G$, a day or
+ * all. The pass was never the anti-abuse control either: at 90 G$, a day or
  * two of free claims, it was no barrier to anyone determined. Face uniqueness
  * is and always was the whole gate, and that is unchanged below.
  *

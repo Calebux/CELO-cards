@@ -687,6 +687,44 @@ test('welcome airtime: new verifier + claimed G$ today + season pass, once per i
   } finally { client.readContract = original; env.AIRTIME_REWARDS_ENABLED = 'false'; }
 });
 
+test('airtime send: welcome airtime is refused, unspent and still queued unless the player is a new verifier with an active pass', async () => {
+  const lib = load('app/lib/airtimeStreak.ts');
+  const fp = load('app/lib/falconpay.ts');
+  const realBuy = fp.buyAirtime, original = client.readContract;
+  let buys = 0, added = lib.WELCOME_VERIFIED_SINCE / 1000 - 1, down = false;
+  fp.buyAirtime = async ({ reference }) => { buys++; return { state: 'success', reference }; };
+  client.readContract = async ({ functionName }) => {
+    if (down) throw Error('RPC unavailable');
+    assert.equal(functionName, 'identities');
+    return [BigInt(Math.floor(Date.now() / 1000)), BigInt(added), '', 42220n, 1];
+  };
+  const id = 'd'.repeat(16), spent = 'airtime:spent:' + lib.lagosDay();
+  await redis.set('airtime:reward:' + id, { id, address: a, root: b, milestone: 1, amountNgn: 100, phone: '08031234567', phoneLast4: '4567', network: 'mtn', status: 'queued', attempts: 0, createdAt: 1, updatedAt: 1 });
+  const before = await redis.get(spent);
+  const refused = async (pattern, why) => {
+    await assert.rejects(lib.sendAirtimeReward(id, c), pattern, why);
+    const saved = await redis.get('airtime:reward:' + id);
+    assert.deepEqual([saved.status, saved.attempts, saved.phone], ['queued', 0, '08031234567'], why);
+    assert.equal(await redis.get(spent), before, why + ': cap untouched');
+    assert.equal(buys, 0, why + ': nothing bought');
+  };
+  try {
+    const active = { expiry: Date.now() + 864e5, plan: 'weekly' };
+    await redis.set('season-pass:' + a, active);
+    await refused(/not a new GoodDollar verifier/, 'Earlier verifier with a pass');
+    down = true;
+    await refused(/retry/, 'Unreadable verification date');
+    down = false; added += 1;
+    await redis.set('season-pass:' + a, { ...active, expiry: Date.now() - 1000 });
+    await refused(/no active season pass/, 'Expired pass');
+    await redis.del('season-pass:' + a);
+    await refused(/no active season pass/, 'No pass');
+    await redis.set('season-pass:' + a, active);
+    assert.equal((await lib.sendAirtimeReward(id, c)).status, 'sent', 'Sendable once the player buys a pass');
+    assert.equal(buys, 1);
+  } finally { fp.buyAirtime = realBuy; client.readContract = original; }
+});
+
 test('airtime send: success clears the number, unknown stays pending until checked, failure refunds the cap, never sent twice', async () => {
   const lib = load('app/lib/airtimeStreak.ts');
   const fp = load('app/lib/falconpay.ts');

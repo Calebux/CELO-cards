@@ -352,6 +352,22 @@ async function load(id: string): Promise<AirtimeReward> {
   return reward;
 }
 
+/**
+ * Welcome airtime is rechecked when ops presses Send: rewards queued under older
+ * rules, or whose pass has since expired, must not be paid. The reward stays
+ * queued, so it can still be sent once the player has an active pass.
+ */
+async function assertWelcomeSendable(reward: AirtimeReward): Promise<void> {
+  let first: number;
+  try {
+    first = await firstVerifiedAt(reward.root);
+  } catch {
+    throw new AirtimeError("Couldn't check this player's GoodDollar verification. Nothing was sent; please retry.", 503);
+  }
+  if (!(first >= WELCOME_VERIFIED_SINCE)) throw new AirtimeError("Not sent: this player is not a new GoodDollar verifier.", 403);
+  if (!(await hasActivePass(reward.address))) throw new AirtimeError("Not sent: this player has no active season pass. Send it once they buy one.", 403);
+}
+
 /** Ops: buy the airtime. Only a queued reward, or one FalconPay confirmed failed, can be sent. */
 export async function sendAirtimeReward(id: string, by: string): Promise<AirtimeReward> {
   return withLock(id, async () => {
@@ -360,6 +376,7 @@ export async function sendAirtimeReward(id: string, by: string): Promise<Airtime
       throw new AirtimeError(`Cannot send a reward that is ${reward.status}.`, 409);
     }
     if (!reward.phone) throw new AirtimeError("No phone number is stored for this reward.", 409);
+    if (reward.milestone === WELCOME_MILESTONE) await assertWelcomeSendable(reward);
 
     const day = lagosDay();
     const spent = await redis.incrby(spentKey(day), reward.amountNgn);

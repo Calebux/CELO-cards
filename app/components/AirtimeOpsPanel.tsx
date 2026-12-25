@@ -47,8 +47,9 @@ export function AirtimeOpsPanel() {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, id: row.id }),
       });
       const body = await res.json().catch(() => null);
-      if (!res.ok) setError(body?.error ?? `${action} failed`);
       await load();
+      // After the reload, which clears the error line.
+      if (!res.ok) setError(body?.error ?? `${action} failed`);
     } finally {
       setBusy(null);
     }
