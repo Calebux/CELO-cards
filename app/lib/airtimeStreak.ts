@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createPublicClient, http } from "viem";
 import { celo } from "viem/chains";
 import { redis } from "./redis";
+import { hasActivePass } from "./freeGames";
 import { IDENTITY_CONTRACT, IDENTITY_ABI, UBISCHEME_CONTRACT, UBISCHEME_ABI } from "./gooddollar";
 import { airtimeStatus, buyAirtime, createAirtimeReference, type Network, type TopupResult } from "./falconpay";
 
@@ -39,11 +40,16 @@ export function airtimeMilestones(): Milestone[] {
 }
 
 // ── Welcome airtime ──────────────────────────────────────────────────────────
-// A one-off reward for verifying with GoodDollar and claiming G$. Stored as
+// A one-off reward for NEW GoodDollar verifiers who claim G$ and buy a season
+// pass. "New" means first verified on or after WELCOME_VERIFIED_SINCE; renewing
+// an old verification does not count. Stored as
 // milestone 1 (streak milestones start at day 2), so it shares the claim key,
 // phone checks, daily cap and ops queue. It never depends on voting: the vote
 // prompt is a separate ask, and paying for votes would break GoodBuilders rules.
 export const WELCOME_MILESTONE = 1;
+
+/** The day welcome airtime launched, midnight in Lagos. */
+export const WELCOME_VERIFIED_SINCE = Date.parse("2026-12-02T00:00:00+01:00");
 
 /** AIRTIME_WELCOME_NGN overrides the ₦100 default; 0 turns the welcome reward off. */
 export function airtimeWelcomeNgn(): number {
@@ -143,8 +149,8 @@ export type PlayerAirtimeView = {
   today: string;
   streak: PlayStreak & { playedToday: boolean; alive: boolean };
   milestones: { day: number; ngn: number; reached: boolean; claim: { status: AirtimeRewardStatus } | null }[];
-  /** Null when the welcome reward is off. Eligibility is checked on claim. */
-  welcome: { ngn: number; claim: { status: AirtimeRewardStatus } | null } | null;
+  /** Null when the reward is off, or this person first verified before it began. Rechecked on claim. */
+  welcome: { ngn: number; hasPass: boolean; claim: { status: AirtimeRewardStatus } | null } | null;
 };
 
 export async function playerAirtimeView(address: string): Promise<PlayerAirtimeView> {
@@ -159,6 +165,16 @@ export async function playerAirtimeView(address: string): Promise<PlayerAirtimeV
   const records = ids.length ? await redis.mget<AirtimeReward>(...ids.map(rewardKey)) : [];
   const byId = new Map(ids.map((id, i) => [id, records[i]]));
   const alive = streak.lastDay === today || streak.lastDay === previousDay(today);
+  const welcomeId = claims[String(WELCOME_MILESTONE)];
+  const welcomeRecord = welcomeId ? byId.get(welcomeId) : null;
+  let welcome: PlayerAirtimeView["welcome"] = null;
+  if (airtimeRewardsEnabled() && airtimeWelcomeNgn() > 0) {
+    if (welcomeRecord) {
+      welcome = { ngn: airtimeWelcomeNgn(), hasPass: true, claim: { status: welcomeRecord.status } };
+    } else if (!(await verifiedBeforeWelcome(addr))) {
+      welcome = { ngn: airtimeWelcomeNgn(), hasPass: await hasActivePass(addr), claim: null };
+    }
+  }
   return {
     enabled: airtimeStreakEnabled(),
     today,
@@ -168,11 +184,7 @@ export async function playerAirtimeView(address: string): Promise<PlayerAirtimeV
       const record = id ? byId.get(id) : null;
       return { day: m.day, ngn: m.ngn, reached: Boolean(reached[String(m.day)]), claim: record ? { status: record.status } : null };
     }),
-    welcome: airtimeRewardsEnabled() && airtimeWelcomeNgn() > 0 ? (() => {
-      const id = claims[String(WELCOME_MILESTONE)];
-      const record = id ? byId.get(id) : null;
-      return { ngn: airtimeWelcomeNgn(), claim: record ? { status: record.status } : null };
-    })() : null,
+    welcome,
   };
 }
 
@@ -187,6 +199,31 @@ async function identityRoot(address: string): Promise<string | null> {
     args: [address as `0x${string}`],
   });
   return typeof root === "string" && root !== ZERO ? root.toLowerCase() : null;
+}
+
+/** Epoch ms when this identity was first verified; 0 when it never was. */
+async function firstVerifiedAt(account: string): Promise<number> {
+  const client = createPublicClient({ chain: celo, transport: http(process.env.NEXT_PUBLIC_ALCHEMY_RPC_URL ?? "https://forno.celo.org") });
+  const identity = await client.readContract({
+    address: IDENTITY_CONTRACT,
+    abi: IDENTITY_ABI,
+    functionName: "identities",
+    args: [account as `0x${string}`],
+  });
+  return Number(identity[1]) * 1000;
+}
+
+/**
+ * Display only: hides the offer from people who can never collect it. A failed
+ * read keeps the offer visible; claimAirtimeReward makes the real decision.
+ */
+async function verifiedBeforeWelcome(address: string): Promise<boolean> {
+  try {
+    const first = await firstVerifiedAt((await identityRoot(address)) ?? address);
+    return first > 0 && first < WELCOME_VERIFIED_SINCE;
+  } catch {
+    return false;
+  }
 }
 
 /** A verified wallet with nothing left to claim today has claimed G$ today. */
@@ -228,6 +265,15 @@ export async function claimAirtimeReward(input: { address: string; milestone: nu
   }
   if (!root) throw new AirtimeError("Verify with GoodDollar to collect airtime rewards.", 403);
   if (welcome) {
+    let first: number;
+    try {
+      first = await firstVerifiedAt(root);
+    } catch {
+      throw new AirtimeError("Couldn't check your GoodDollar verification. Please retry.", 503);
+    }
+    if (!(first >= WELCOME_VERIFIED_SINCE)) throw new AirtimeError("Welcome airtime is only for players who are new to GoodDollar verification.", 403);
+  }
+  if (welcome) {
     let claimedToday: boolean;
     try {
       claimedToday = await hasClaimedGdToday(addr);
@@ -236,6 +282,8 @@ export async function claimAirtimeReward(input: { address: string; milestone: nu
     }
     if (!claimedToday) throw new AirtimeError("Claim your free G$ first, then collect your airtime.", 403);
   }
+  // Pass records are only ever written for a verified payment.
+  if (welcome && !(await hasActivePass(addr))) throw new AirtimeError("Buy a season pass first, then collect your airtime.", 403);
 
   const id = randomBytes(8).toString("hex");
   const taken = await redis.set(claimKey(root, m.day), id, { nx: true });

@@ -2,18 +2,23 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
+import dynamic from "next/dynamic";
+import { usePathname } from "next/navigation";
+import { createPortal } from "react-dom";
 import { useReadContract } from "wagmi";
 import type { Address } from "viem";
 import { playerFetch } from "../lib/playerFetch";
 import { ACTION_ORDER_RECIPIENT, FLOW_ABI, FLOW_CHAIN, FLOW_COUNCIL } from "../lib/flowstate";
 import { AIRTIME_NETWORKS, WELCOME_MILESTONE, claimLabel, type AirtimeView } from "../lib/airtimeShared";
 
+const SeasonPassModal = dynamic(() => import("./SeasonPassModal").then((m) => m.SeasonPassModal), { ssr: false });
+
 // What a player sees once they are GoodDollar-verified and have claimed G$:
 //   1. A pop-up asking them to vote for Action Order in the GoodBuilders Flow
 //      Council. It has no close button and stays until the wallet has an
 //      on-chain vote for Action Order; Vote now opens the in-game /support page.
-//   2. The welcome airtime offer (₦100), in the claim card. It never depends on
-//      the vote — paying for votes would break GoodBuilders rules.
+//   2. The welcome airtime offer (₦100), in the claim card, for new verifiers
+//      who buy a season pass. It never depends on the vote — paying for votes would break GoodBuilders rules.
 
 /** True once this wallet's Flow Council ballot gives Action Order any votes. */
 function useVotedForActionOrder(address: string): boolean | undefined {
@@ -64,7 +69,7 @@ const INPUT: CSSProperties = {
   borderRadius: 4, padding: "0 10px", fontSize: 13, fontFamily: "inherit", boxSizing: "border-box",
 };
 
-/** ₦100 welcome airtime offer. Renders nothing while airtime rewards are off. */
+/** ₦100 welcome airtime offer. Renders nothing while rewards are off or for people who verified before they began. */
 export function WelcomeAirtime({ address, onClaimed }: { address: string; onClaimed?: () => void }) {
   const [view, setView] = useState<AirtimeView | null>(null);
   const [phone, setPhone] = useState("");
@@ -72,6 +77,8 @@ export function WelcomeAirtime({ address, onClaimed }: { address: string; onClai
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [buying, setBuying] = useState(false);
+  const portrait = (usePathname() ?? "").startsWith("/portrait");
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/airtime?address=${address.toLowerCase()}`, { cache: "no-store" }).catch(() => null);
@@ -85,6 +92,30 @@ export function WelcomeAirtime({ address, onClaimed }: { address: string; onClai
     return <p style={{ fontSize: 10, color: welcome.claim.status === "sent" ? "#4ade80" : "#a0b4c7" }}>
       ₦{welcome.ngn} welcome airtime · {claimLabel(welcome.claim.status)}
     </p>;
+  }
+
+  // Portalled: the pop-ups this sits in are transformed or blurred, which would
+  // trap the checkout's full-screen overlay inside them.
+  const checkout = buying && createPortal(
+    <SeasonPassModal portrait={portrait} onClose={() => { setBuying(false); void load(); }} />, document.body,
+  );
+  if (!welcome.hasPass) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 8, borderTop: "1px solid rgba(251,191,36,0.25)" }}>
+        <div style={{ fontSize: 11, fontWeight: 800, color: "#fbbf24", letterSpacing: 0.5 }}>🎁 Buy a season pass, get ₦{welcome.ngn} airtime</div>
+        <div style={{ fontSize: 9, lineHeight: "13px", color: "#8396aa" }}>
+          For newly verified players. Nigerian numbers only, once per GoodDollar account.
+        </div>
+        <button onClick={() => setBuying(true)} style={{
+          height: 34, cursor: "pointer", fontFamily: "inherit", borderRadius: 6,
+          background: "rgba(251,191,36,0.14)", border: "1px solid #fbbf24", color: "#fbbf24",
+          fontSize: 11, fontWeight: 800, letterSpacing: 1.3, textTransform: "uppercase",
+        }}>
+          Get a season pass
+        </button>
+        {checkout}
+      </div>
+    );
   }
 
   const collect = async () => {
@@ -109,7 +140,7 @@ export function WelcomeAirtime({ address, onClaimed }: { address: string; onClai
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 8, borderTop: "1px solid rgba(251,191,36,0.25)" }}>
-      <div style={{ fontSize: 11, fontWeight: 800, color: "#fbbf24", letterSpacing: 0.5 }}>🎁 Collect ₦{welcome.ngn} airtime for verifying</div>
+      <div style={{ fontSize: 11, fontWeight: 800, color: "#fbbf24", letterSpacing: 0.5 }}>🎁 Collect your ₦{welcome.ngn} airtime</div>
       <div style={{ fontSize: 9, lineHeight: "13px", color: "#8396aa" }}>
         Nigerian numbers only, once per GoodDollar account. Your number is used only to send this airtime.
       </div>
@@ -127,6 +158,7 @@ export function WelcomeAirtime({ address, onClaimed }: { address: string; onClai
       </button>
       {error && <div role="alert" style={{ fontSize: 10, color: "#f87171" }}>{error}</div>}
       {message && <div role="status" style={{ fontSize: 10, color: "#4ade80" }}>{message}</div>}
+      {checkout}
     </div>
   );
 }

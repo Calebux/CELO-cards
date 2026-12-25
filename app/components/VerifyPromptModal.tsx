@@ -25,8 +25,8 @@ const lagosDay = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lago
 
 /**
  * First steps on web, after the player's first match: verify with GoodDollar →
- * claim free G$ → collect the ₦100 welcome airtime, then the (locked) Action
- * Order vote.
+ * claim free G$ → buy a season pass and collect the ₦100 welcome airtime, then
+ * the (locked) Action Order vote. The airtime step is for new verifiers only.
  *
  * Deliberately NOT locked, unlike the vote. Verification is a face scan on a
  * third-party site that some players cannot complete, and claiming needs a
@@ -126,7 +126,7 @@ function FirstStepsPromptBody({ address, playerName }: { address: `0x${string}`;
   const steps: { n: number; title: string; body: string }[] = [
     { n: 1, title: "Verify with GoodDollar", body: "A quick face scan, once. Lasts 6 months." },
     { n: 2, title: "Claim your free G$", body: amount ? `${amount} G$ waiting for you today.` : "Free G$, every single day." },
-    ...(welcome ? [{ n: 3, title: `Collect ₦${ngn} airtime`, body: "Our welcome gift, once per GoodDollar account." }] : []),
+    ...(welcome ? [{ n: 3, title: `Get a pass, collect ₦${ngn} airtime`, body: "Buy any season pass. New verifiers only, once per account." }] : []),
   ];
 
   return (
@@ -149,7 +149,7 @@ function FirstStepsPromptBody({ address, playerName }: { address: `0x${string}`;
         </h2>
         <p style={{ margin: "8px 0 16px", fontSize: 14, color: "#94a3b8", lineHeight: 1.55 }}>
           {welcome
-            ? <>Three quick steps to free <strong style={{ color: ACCENT }}>G$ every day</strong> and <strong style={{ color: "#fbbf24" }}>₦{ngn} airtime</strong> on us.</>
+            ? <>Three quick steps to free <strong style={{ color: ACCENT }}>G$ every day</strong> and <strong style={{ color: "#fbbf24" }}>₦{ngn} airtime</strong> with a season pass.</>
             : <>Two quick steps to free <strong style={{ color: ACCENT }}>G$ every day</strong>.</>}
         </p>
 

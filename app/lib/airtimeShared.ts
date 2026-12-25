@@ -15,7 +15,7 @@ export type AirtimeView = {
   today: string;
   streak: { count: number; lastDay: string; longest: number; playedToday: boolean; alive: boolean };
   milestones: { day: number; ngn: number; reached: boolean; claim: { status: AirtimeClaimStatus } | null }[];
-  welcome: { ngn: number; claim: { status: AirtimeClaimStatus } | null } | null;
+  welcome: { ngn: number; hasPass: boolean; claim: { status: AirtimeClaimStatus } | null } | null;
 };
 
 /** Must match WELCOME_MILESTONE on the server. */

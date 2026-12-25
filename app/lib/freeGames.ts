@@ -20,7 +20,7 @@ export const FREE_GAMES = 2;
 type PassRecord = { expiry?: number };
 
 /** An active season pass means unlimited play, so nothing is metered. */
-async function hasActivePass(address: string, store: FreeGameStore): Promise<boolean> {
+export async function hasActivePass(address: string, store: Pick<FreeGameStore, "get"> = redis): Promise<boolean> {
   const raw = await store.get<unknown>(`season-pass:${address.toLowerCase()}`);
   if (!raw) return false;
   const parsed: PassRecord | null =

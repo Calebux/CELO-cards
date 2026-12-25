@@ -636,23 +636,50 @@ test('airtime claim: needs a confirmed session, a Nigerian number, a reached mil
   } finally { client.readContract = original; env.AIRTIME_REWARDS_ENABLED = 'false'; env.AIRTIME_STREAK_ENABLED = 'false'; }
 });
 
-test('welcome airtime: verified + claimed G$ today, once per identity, runs without the streak ladder, never needs a vote', async () => {
+test('welcome airtime: new verifier + claimed G$ today + season pass, once per identity, runs without the streak ladder, never needs a vote', async () => {
   const route = load('app/api/airtime/route.ts');
   const body = (over = {}) => ({ address: a, milestone: 1, phone: '0803 765 4321', network: 'airtel', ...over });
   const original = client.readContract;
-  let root = '0x0000000000000000000000000000000000000000', entitlement = 5n;
-  client.readContract = async ({ functionName }) => functionName === 'checkEntitlement' ? entitlement : root;
+  let root = '0x0000000000000000000000000000000000000000', entitlement = 5n, added = Date.parse('2026-12-01T22:59:59Z') / 1000, identityDown = false;
+  const now = Math.floor(Date.now() / 1000);
+  client.readContract = async ({ functionName }) => {
+    if (functionName === 'checkEntitlement') return entitlement;
+    if (functionName !== 'identities') return root;
+    if (identityDown) throw Error('RPC unavailable');
+    return [BigInt(now), BigInt(added), '', 42220n, 1];
+  };
+  const welcomeOf = async who => (await (await route.GET(request(null, '', 'https://offline.invalid/api/airtime?address=' + who, 'GET'))).json()).welcome;
+  const refused = async (res, status, pattern, why) => { assert.equal(res.status, status, why); assert.match((await res.json()).error, pattern, why); };
   env.AIRTIME_REWARDS_ENABLED = 'true'; env.AIRTIME_STREAK_ENABLED = 'false';
   try {
     const cookie = await session(a);
     assert.equal((await route.POST(request(body(), cookie))).status, 403, 'Unverified');
     root = a;
-    assert.equal((await route.POST(request(body(), cookie))).status, 403, 'Verified but has not claimed G$ today');
+    await redis.set('season-pass:' + a, { expiry: Date.now() + 864e5, plan: 'weekly' });
+    entitlement = 0n;
+    await refused(await route.POST(request(body(), cookie)), 403, /new to GoodDollar/, 'First verified a second before launch, renewed today');
+    assert.equal(await welcomeOf(a), null, 'The offer is hidden from earlier verifiers');
+    identityDown = true;
+    await refused(await route.POST(request(body(), cookie)), 503, /retry/, 'An unreadable first-verified date never pays');
+    identityDown = false;
+    added = Date.parse('2026-12-01T23:00:00Z') / 1000; // midnight in Lagos on launch day
+    entitlement = 5n;
+    await refused(await route.POST(request(body(), cookie)), 403, /Claim your free G\$/, 'Verified but has not claimed G$ today');
     assert.equal((await route.POST(request(body({ milestone: 2 }), cookie))).status, 403, 'Streak ladder is off');
     entitlement = 0n;
+    await redis.del('season-pass:' + a);
+    await refused(await route.POST(request(body(), cookie)), 403, /season pass/, 'No pass');
+    assert.deepEqual(await welcomeOf(a), { ngn: 100, hasPass: false, claim: null });
+    await redis.set('season-pass:' + a, { expiry: Date.now() - 1000, plan: 'weekly' });
+    await redis.del('ratelimit:airtime:' + a); // more attempts here than the hourly limit allows
+    await refused(await route.POST(request(body(), cookie)), 403, /season pass/, 'Expired pass');
+    assert.equal(await redis.get('airtime:claim:' + a + ':1'), null, 'A refused claim never uses up the reward');
+    await redis.set('season-pass:' + a, { expiry: Date.now() + 864e5, plan: 'weekly' });
+    assert.equal((await welcomeOf(a)).hasPass, true);
     const ok = await route.POST(request(body(), cookie));
     assert.equal(ok.status, 200);
     assert.equal((await ok.json()).amountNgn, 100);
+    await redis.set('season-pass:' + b, { expiry: Date.now() + 864e5, plan: 'weekly' });
     assert.equal((await route.POST(request(body({ address: b }), await session(b)))).status, 409, 'Once per GoodDollar identity');
     const view = await (await route.GET(request(null, '', 'https://offline.invalid/api/airtime?address=' + a, 'GET'))).json();
     assert.equal(view.enabled, false, 'Streak ladder hidden');

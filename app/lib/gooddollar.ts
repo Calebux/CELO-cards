@@ -41,6 +41,21 @@ export const IDENTITY_ABI = [
     inputs: [{ name: "account", type: "address" }],
     outputs: [{ name: "", type: "uint256" }],
   },
+  // dateAdded is when this identity was FIRST verified; renewing the face check
+  // moves dateAuthenticated only.
+  {
+    name: "identities",
+    type: "function",
+    stateMutability: "view",
+    inputs: [{ name: "account", type: "address" }],
+    outputs: [
+      { name: "dateAuthenticated", type: "uint256" },
+      { name: "dateAdded", type: "uint256" },
+      { name: "did", type: "string" },
+      { name: "whitelistedOnChainId", type: "uint256" },
+      { name: "status", type: "uint8" },
+    ],
+  },
   {
     name: "authenticationPeriod",
     type: "function",
